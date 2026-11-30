@@ -47,6 +47,10 @@ BaseROS2Tool( # BaseROS2Tool cannot be used directly, this is just an example
 )
 ```
 
+Names in these lists are compared after ROS 2 name resolution, the same way the connector's
+node resolves them. For a node without a namespace, `cmd_vel` and `/cmd_vel` are the same
+entry. For a node in a namespace such as `/robot1`, `cmd_vel` means `/robot1/cmd_vel`.
+
 ## Generic ROS 2 Tools
 
 RAI provides a generic ROS 2 toolkit, which allows the Agent to interact with any ROS 2 topics, services and actions.
