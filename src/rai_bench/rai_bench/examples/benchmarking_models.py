@@ -20,7 +20,7 @@ from rai_bench import (
 
 if __name__ == "__main__":
     # Define models you want to benchmark
-    model_names = ["qwen2.5:3b", "llama3.2:3b"]
+    model_names = ["qwen2.5:7b", "llama3.2:3b"]
     vendors = ["ollama", "ollama"]
 
     # Define benchmarks that will be used
