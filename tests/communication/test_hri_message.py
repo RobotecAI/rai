@@ -13,6 +13,8 @@
 # limitations under the License.
 
 
+from pathlib import Path
+
 import pytest
 from langchain_core.messages import BaseMessage as LangchainBaseMessage
 from langchain_core.messages import HumanMessage
@@ -80,6 +82,25 @@ def test_to_langchain_human():
 
     assert isinstance(langchain_message, HumanMessage)
     assert langchain_message.content == "Hi there"
+
+
+def test_human_multimodal_round_trip(image):
+    wav = Path(__file__).resolve().parents[1] / "resources" / "sine_wave.wav"
+    audio = AudioSegment.from_wav(wav)
+    message = HRIMessage(
+        text="Describe this", images=[image], audios=[audio], message_author="human"
+    )
+
+    converted = message.to_langchain()
+    assert [part["type"] for part in converted.content] == [
+        "text",
+        "image_url",
+        "audio",
+    ]
+    restored = HRIMessage.from_langchain(converted)
+    assert restored.text == message.text
+    assert ImageChops.difference(restored.images[0], image).getbbox() is None
+    assert restored.audios == [audio]
 
 
 def test_to_langchain_ai_multimodal(image, audio):
