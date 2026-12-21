@@ -13,6 +13,9 @@
 # limitations under the License.
 
 
+import base64
+from pathlib import Path
+
 from rai.messages import HumanMultimodalMessage
 
 
@@ -35,3 +38,16 @@ class TestMultimodalMessage:
         assert msg.text() == "Look at this image"
         # Should only return text type blocks, not image content
         assert valid_base64_image not in msg.text()
+
+    def test_human_multimodal_message_with_wav(self):
+        wav = Path(__file__).resolve().parents[1] / "resources" / "sine_wave.wav"
+        audio = base64.b64encode(wav.read_bytes()).decode("ascii")
+        msg = HumanMultimodalMessage(content="Listen", audios=[audio])
+
+        assert msg.content == [
+            {"type": "text", "text": "Listen"},
+            {"type": "audio", "base64": audio, "mime_type": "audio/wav"},
+        ]
+        assert msg.text == "Listen"
+        assert audio not in repr(msg)
+        assert audio not in msg.pretty_repr()
