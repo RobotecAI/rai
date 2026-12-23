@@ -15,6 +15,7 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pydantic import ValidationError
 
 try:
     import rclpy  # noqa: F401
@@ -210,6 +211,18 @@ class TestMoveToPointTool:
 
         call_args = mock_service_client.call_async.call_args[0][0]
         assert call_args.target_pose.pose.position.z >= 0.2
+
+    def test_nan_z_not_sent(
+        self, tool, mock_connector, mock_service_client, success_response
+    ):
+        """Test that a NaN height is rejected instead of bypassing min_z."""
+        setup_service_client(mock_connector, mock_service_client)
+
+        with patch.object(custom, "get_future_result", return_value=success_response):
+            with pytest.raises(ValidationError):
+                tool.invoke({"x": 0.1, "y": 0.2, "z": "NaN", "task": "grab"})
+
+        mock_service_client.call_async.assert_not_called()
 
 
 class TestMoveObjectFromToTool:
