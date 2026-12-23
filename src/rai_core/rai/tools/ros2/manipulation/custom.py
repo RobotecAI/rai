@@ -36,9 +36,15 @@ if TYPE_CHECKING:
 
 
 class MoveToPointToolInput(BaseModel):
-    x: float = Field(description="The x coordinate of the point to move to")
-    y: float = Field(description="The y coordinate of the point to move to")
-    z: float = Field(description="The z coordinate of the point to move to")
+    x: float = Field(
+        allow_inf_nan=False, description="The x coordinate of the point to move to"
+    )
+    y: float = Field(
+        allow_inf_nan=False, description="The y coordinate of the point to move to"
+    )
+    z: float = Field(
+        allow_inf_nan=False, description="The z coordinate of the point to move to"
+    )
     task: Literal["grab", "drop"] = Field(
         description="Specify the intended action: use 'grab' to pick up an object, or 'drop' to release it. "
         "This determines the gripper's behavior during the movement."
@@ -151,22 +157,28 @@ class MoveToPointTool(BaseROS2Tool):
 
 class MoveObjectFromToToolInput(BaseModel):
     x: float = Field(
-        description="The x coordinate of the source point (pick-up location) in the manipulator frame"
+        allow_inf_nan=False,
+        description="The x coordinate of the source point (pick-up location) in the manipulator frame",
     )
     y: float = Field(
-        description="The y coordinate of the source point (pick-up location) in the manipulator frame"
+        allow_inf_nan=False,
+        description="The y coordinate of the source point (pick-up location) in the manipulator frame",
     )
     z: float = Field(
-        description="The z coordinate of the source point (pick-up location) in the manipulator frame"
+        allow_inf_nan=False,
+        description="The z coordinate of the source point (pick-up location) in the manipulator frame",
     )
     x1: float = Field(
-        description="The x coordinate of the destination point (drop-off location) in the manipulator frame"
+        allow_inf_nan=False,
+        description="The x coordinate of the destination point (drop-off location) in the manipulator frame",
     )
     y1: float = Field(
-        description="The y coordinate of the destination point (drop-off location) in the manipulator frame"
+        allow_inf_nan=False,
+        description="The y coordinate of the destination point (drop-off location) in the manipulator frame",
     )
     z1: float = Field(
-        description="The z coordinate of the destination point (drop-off location) in the manipulator frame"
+        allow_inf_nan=False,
+        description="The z coordinate of the destination point (drop-off location) in the manipulator frame",
     )
 
 

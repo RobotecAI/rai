@@ -1,6 +1,6 @@
 [project]
 name = "rai_core"
-version = "2.15.0"
+version = "2.15.1"
 description = "Core functionality for RAI framework"
 readme = "README.md"
 license = "Apache-2.0"
