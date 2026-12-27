@@ -16,7 +16,6 @@ import logging
 import threading
 import time
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Deque, Dict, List, Literal, Optional, TypedDict
 
 from langchain_core.messages import BaseMessage
@@ -136,7 +135,6 @@ class LangChainAgent(BaseAgent):
 
         self._thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
-        self._executor = ThreadPoolExecutor(max_workers=1)
         self._interrupt_event = threading.Event()
         self._agent_ready_event = threading.Event()
 
@@ -155,7 +153,7 @@ class LangChainAgent(BaseAgent):
                 self.logger.warning("Buffer overflow. Dropping olders message")
                 self._received_messages.popleft()
             if "interrupt" in self.new_message_behavior:
-                self._executor.submit(self._interrupt_agent_and_run)
+                self._interrupt_event.set()
             self.logger.info(f"Received message: {msg}, {type(msg)}")
             self._received_messages.append(msg)
 
@@ -176,16 +174,6 @@ class LangChainAgent(BaseAgent):
 
         return self._agent_ready_event.wait()
 
-    def _interrupt_agent_and_run(self):
-        if self.ready():
-            self.logger.info("Agent is ready. No need to interrupt it.")
-            return
-        self.logger.info("Interrupting agent...")
-        self._interrupt_event.set()
-        self._agent_ready_event.wait()
-        self._interrupt_event.clear()
-        self.logger.info("Interrupting agent: DONE")
-
     def _run_agent(self):
         if len(self._received_messages) == 0:
             self._agent_ready_event.set()
@@ -195,13 +183,20 @@ class LangChainAgent(BaseAgent):
         self._agent_ready_event.clear()
         try:
             self.logger.info("Running agent...")
-            reduced_message = self._reduce_messages()
+            with self._buffer_lock:
+                # Publish the next run's event atomically with taking its messages.
+                # An interrupt for the previous run must never reach its replacement.
+                self._interrupt_event = threading.Event()
+                if self._stop_event.is_set():
+                    return
+                reduced_message = self._reduce_messages()
             langchain_message = reduced_message.to_langchain()
             self.state["messages"].append(langchain_message)
             for _ in self.agent.stream(
                 self.state,
                 config={
-                    "callbacks": [self._langchain_callback, *self.tracing_callbacks]
+                    "callbacks": [self._langchain_callback, *self.tracing_callbacks],
+                    "configurable": {"rai_interrupt_event": self._interrupt_event},
                 },
             ):
                 if self._interrupt_event.is_set():
@@ -218,10 +213,10 @@ class LangChainAgent(BaseAgent):
         """Stop the agent's execution loop."""
         self._stop_event.set()
         self._interrupt_event.set()
-        self._agent_ready_event.wait()
-        if self._thread is not None:
+        thread = self._thread
+        if thread is not None:
             self.logger.info("Stopping the agent. Please wait...")
-            self._thread.join()
+            thread.join()
             self._thread = None
             self.logger.info("Agent stopped")
         self._stop_event.clear()
@@ -250,10 +245,9 @@ class LangChainAgent(BaseAgent):
         text = ""
         images = []
         audios = []
-        with self._buffer_lock:
-            source_messages = self._apply_reduction_behavior(
-                self.new_message_behavior, self._received_messages
-            )
+        source_messages = self._apply_reduction_behavior(
+            self.new_message_behavior, self._received_messages
+        )
         for source_message in source_messages:
             text += f"{source_message.text}\n"
             images.extend(source_message.images)
