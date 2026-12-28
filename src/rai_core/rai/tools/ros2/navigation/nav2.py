@@ -14,13 +14,12 @@
 
 import base64
 import time
-from typing import List, Optional, Type, cast
+from typing import Any, List, Optional, Type, cast
 
 import cv2
 import numpy as np
 from geometry_msgs.msg import Point, PoseStamped, Quaternion, TransformStamped
 from langchain_core.tools import BaseTool
-from nav2_msgs.action import NavigateToPose
 from nav_msgs.msg import OccupancyGrid
 from pydantic import BaseModel, Field
 from tf_transformations import euler_from_quaternion, quaternion_from_euler
@@ -30,10 +29,26 @@ from rai.communication.ros2.connectors import ROS2Connector
 from rai.messages import MultimodalArtifact
 from rai.tools.ros2.base import BaseROS2Tool, BaseROS2Toolkit
 from rai.tools.ros2.navigation.bounds import WorkspaceBounds
+from rai.tools.ros2.navigation.nav2_blocking import _get_status_string
 
-current_action_id: Optional[str] = None
-current_feedback: Optional[NavigateToPose.Feedback] = None
-current_result: Optional[NavigateToPose.Result] = None
+
+class NavigationGoal:
+    """What is known about one goal. Each goal has its own, so that a late callback
+    of an earlier goal cannot be taken for news about the current one."""
+
+    def __init__(self) -> None:
+        self.action_id: Optional[str] = None
+        self.feedback: Optional[Any] = None
+        self.result: Optional[Any] = None
+
+    def on_feedback(self, feedback: Any) -> None:
+        self.feedback = feedback
+
+    def on_done(self, future: Any) -> None:
+        self.result = future.result()
+
+
+current_goal: Optional[NavigationGoal] = None
 
 
 class Nav2Toolkit(WorkspaceBounds, BaseROS2Toolkit):
@@ -88,14 +103,6 @@ class NavigateToPoseTool(WorkspaceBounds, BaseROS2Tool):
         default="navigate_to_pose", description="The name of the NavigateToPose action"
     )
 
-    def on_feedback(self, feedback: NavigateToPose.Feedback) -> None:
-        global current_feedback
-        current_feedback = feedback
-
-    def on_done(self, result: NavigateToPose.Result) -> None:
-        global current_result
-        current_result = result
-
     def _run(self, x: float, y: float, z: float, yaw: float) -> str:
         self.reject_out_of_bounds(x, y, z)
         pose = PoseStamped()
@@ -126,15 +133,16 @@ class NavigateToPoseTool(WorkspaceBounds, BaseROS2Tool):
         }
 
         msg = ROS2Message(payload=goal)
-        action_id = self.connector.start_action(
+        navigation_goal = NavigationGoal()
+        navigation_goal.action_id = self.connector.start_action(
             action_data=msg,
             target=self.action_name,
             msg_type="nav2_msgs/action/NavigateToPose",
-            on_feedback=self.on_feedback,
-            on_done=self.on_done,
+            on_feedback=navigation_goal.on_feedback,
+            on_done=navigation_goal.on_done,
         )
-        global current_action_id
-        current_action_id = action_id
+        global current_goal
+        current_goal = navigation_goal
 
         return "Navigating to pose"
 
@@ -144,8 +152,7 @@ class GetNavigateToPoseFeedbackTool(BaseROS2Tool):
     description: str = "Get the feedback of the navigate to pose action"
 
     def _run(self) -> str:
-        global current_feedback
-        return str(current_feedback)
+        return str(current_goal.feedback if current_goal is not None else None)
 
 
 class GetNavigateToPoseResultTool(BaseROS2Tool):
@@ -153,10 +160,11 @@ class GetNavigateToPoseResultTool(BaseROS2Tool):
     description: str = "Get the result of the navigate to pose action"
 
     def _run(self) -> str:
-        global current_result
-        if current_result is None:
+        if current_goal is None or current_goal.result is None:
             return "Action is not done yet"
-        return str(current_result.result().result)
+        # The result alone does not say how the goal ended. A canceled goal has error code 0.
+        status = _get_status_string(current_goal.result.status)
+        return f"Status: {status}. {current_goal.result.result}"
 
 
 class CancelNavigateToPoseTool(BaseROS2Tool):
@@ -164,10 +172,9 @@ class CancelNavigateToPoseTool(BaseROS2Tool):
     description: str = "Cancel the navigate to pose action"
 
     def _run(self) -> str:
-        global current_action_id
-        if current_action_id is None:
+        if current_goal is None or current_goal.action_id is None:
             return "No action to cancel"
-        self.connector.terminate_action(current_action_id)
+        self.connector.terminate_action(current_goal.action_id)
         return "Action cancelled"
 
 
