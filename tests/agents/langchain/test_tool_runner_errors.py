@@ -12,8 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from threading import Event
+
 from langchain_core.messages import AIMessage, ToolCall, ToolMessage
-from langchain_core.tools import tool
+from langchain_core.tools import ToolException, tool
 from rai.agents.langchain.core import ToolRunner
 
 
@@ -35,3 +37,24 @@ def test_tool_exception_details_stay_in_logs(caplog):
     assert "private.example" not in message.content
     assert "test-secret" not in message.content
     assert any(record.exc_info for record in caplog.records)
+
+
+def test_interrupted_tool_warns_without_disclosing_exception():
+    interrupt = Event()
+
+    @tool
+    def interrupted_tool() -> str:
+        """Simulate a tool that loses its result during interruption."""
+        interrupt.set()
+        raise ToolException("Result unavailable from private.example")
+
+    runner = ToolRunner(tools=[interrupted_tool])
+    call = ToolCall(name=interrupted_tool.name, args={}, id="call_1")
+    state = {"messages": [AIMessage(content="", tool_calls=[call])]}
+    config = {"configurable": {"rai_interrupt_event": interrupt}}
+
+    message = runner.invoke(state, config)["messages"][-1]
+
+    assert message.status == "error"
+    assert "not confirmed" in message.content
+    assert "private.example" not in message.content
