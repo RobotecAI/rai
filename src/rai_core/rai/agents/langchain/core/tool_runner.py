@@ -69,7 +69,17 @@ class ToolRunner(RunnableCallable):
         if not isinstance(message, AIMessage):
             raise ValueError("Last message is not an AIMessage")
 
+        interrupt = config.get("configurable", {}).get("rai_interrupt_event")
+
         def run_one(call: ToolCall):
+            # The executor may have queued more calls from the interrupted turn.
+            if interrupt is not None and interrupt.is_set():
+                return ToolMessage(
+                    content="Agent interrupted before calling this tool.",
+                    name=call["name"],
+                    tool_call_id=call["id"],
+                    status="error",
+                )
             self.logger.info(f"Running tool: {call['name']}, args: {call['args']}")
             artifact = None
 
