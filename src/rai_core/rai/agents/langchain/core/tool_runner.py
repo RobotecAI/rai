@@ -110,9 +110,7 @@ class ToolRunner(RunnableCallable):
                 # LLM/user, as it may contain sensitive internals (file paths,
                 # stack traces, connection strings, credentials, internal IPs).
                 # See CWE-209: Generation of Error Message Containing Sensitive Information.
-                self.logger.exception(
-                    f'Error in "{call["name"]}": {type(e).__name__}'
-                )
+                self.logger.exception(f'Error in "{call["name"]}": {type(e).__name__}')
                 output = ToolMessage(
                     content=(
                         f"Tool '{call['name']}' failed with {type(e).__name__}. "
