@@ -467,7 +467,7 @@ def asr():
 
     # Get the current vendor from config and convert to display name
     current_vendor = st.session_state.config.get("asr", {}).get(
-        "transciption_model", TRANSCRIBE_MODELS[0]
+        "transcription_model", TRANSCRIBE_MODELS[0]
     )
 
     asr_vendor = st.selectbox(
@@ -553,7 +553,9 @@ def asr():
             value=st.session_state.config.get("asr", {}).get(
                 "wake_word_model_name", ""
             ),
-            help="Specific wake word model to use",
+            help="Path to your own openWakeWord model, or the name of an openWakeWord "
+            "pre-trained model (e.g. 'hey jarvis'). The pre-trained models are licensed "
+            "CC BY-NC-SA 4.0 (non-commercial). No model is set by default.",
             key="wake_word_model_name_input",
             on_change=on_wake_word_model_name_change,
         )
@@ -725,25 +727,8 @@ def additional_features():
     """
     )
 
-    # NOMAD Instructions
-    st.subheader("NOMAD (Navigation)")
-    st.markdown(
-        """
-    NOMAD enables navigation capabilities using transformer-based image processing.
-
-    To install NOMAD dependencies, run:
-    ```bash
-    uv sync --group nomad
-    ```
-
-    This will install:
-    - NOMAD navigation transformer
-    - Required image processing libraries
-    """
-    )
-
     st.info(
-        "⚠️ Note: These features require significant disk space and may need a GPU for optimal performance."
+        "⚠️ Note: Perception requires significant disk space and may need a GPU for optimal performance."
     )
 
     # Navigation buttons
@@ -871,7 +856,7 @@ def review_and_save():
                         "text": "Hello, world!",
                     }
                     response = requests.get(
-                        "http://localhost:5500/api/tts", params=params
+                        "http://localhost:5500/api/tts", params=params, timeout=(5, 60)
                     )
                     if response.status_code == 200:
                         return True

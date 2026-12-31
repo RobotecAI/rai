@@ -100,3 +100,11 @@ class TestDepthToPointCloud:
 
         np.testing.assert_almost_equal(point_00[0], expected_x)
         np.testing.assert_almost_equal(point_00[1], expected_y)
+
+    def test_depth_to_point_cloud_preserves_valid_pixel_order(self):
+        depth = np.array([[-1, np.nan, 1], [2, np.inf, 0]], dtype=np.float32)
+        points = depth_to_point_cloud(depth, 2.0, 4.0, 0.5, 0.5)
+
+        expected = [[0.75, -0.125, 1], [-0.5, 0.25, 2]]
+        np.testing.assert_array_equal(points, expected)
+        assert points.dtype == np.float32

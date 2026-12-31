@@ -191,6 +191,17 @@ def create_valid_weights_file(weights_path: Path, size_mb: int = 2) -> None:
     weights_path.write_bytes(b"0" * (size_mb * 1024 * 1024))
 
 
+def create_valid_model_dir(model_dir: Path) -> None:
+    """Helper to create a stand-in Hugging Face model directory for testing.
+
+    Args:
+        model_dir: Directory where the model files should be created
+    """
+    model_dir.mkdir(parents=True, exist_ok=True)
+    (model_dir / "config.json").write_text("{}")
+    (model_dir / "model.safetensors").write_bytes(b"0" * 1024)
+
+
 def get_weights_path(tmp_path: Path) -> Path:
     """Helper to get the standard weights path for testing.
 
@@ -211,11 +222,9 @@ def setup_mock_clock(instance):
     However, ts is also assigned to response.detections.header.stamp which expects
     builtin_interfaces.msg.Time.
 
-    ROS2 Humble vs Jazzy difference:
-    - Humble: Strict type checking in __debug__ mode requires actual BuiltinTime
-      instances, not MagicMock objects. Using MagicMock causes AssertionError.
-    - Jazzy: More lenient with MagicMock, but BuiltinTime instances don't allow
-      dynamically adding methods (AttributeError when accessing to_msg).
+    BuiltinTime instances don't allow dynamically adding methods (AttributeError
+    when accessing to_msg), and a plain MagicMock cannot be assigned to a message
+    stamp, which needs a real BuiltinTime.
 
     Solution: Create a wrapper class that inherits from BuiltinTime and adds to_msg().
 

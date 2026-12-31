@@ -30,6 +30,10 @@ Takes the audio data encoded as 2 byte ints and returns the string with transcri
 
 [OpenWakeWord](https://github.com/dscripka/openWakeWord) is an open source package containing multiple pre-configured models, as well as allowing for using custom wake words.
 Refer to the package documentation for adding custom wake words.
+No wake word model is set by default. The openWakeWord code is Apache-2.0, but its pre-trained wake word
+models (for example "hey jarvis") are licensed [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)
+(non-commercial). Naming a pre-trained model opts in to downloading it and to that licence; for commercial use,
+train and set your own model.
 
 The model is expected to return `True` if the wake word is detected in the audio sample contains it.
 
@@ -56,6 +60,7 @@ In order to use it the `ELEVENLABS_API_KEY` environment variable must be set, wi
 [KokoroTTS](https://huggingface.co/hexgrad/Kokoro-82M) is an open source model for TTS.
 
 The model works locally with the use of [kokoro-onnx library](https://github.com/thewh1teagle/kokoro-onnx) in onnx format.
+`kokoro-onnx` depends on GPL-3.0 packages (`phonemizer-fork`, `espeakng-loader`), so it is not part of the `all` extra. Install it explicitly with `uv pip install -e "src/rai_s2s[kokoro]"` (a later `uv sync` removes it again unless run with `--inexact`).
 The model is available in 3 sizes - 310MB, 169MB, 88MB. The default size is 310MB.
 For available voices and languages supported within currently used version of the model - use `get_available_voices()` and `get_supported_languages()` methods of the `rai_s2s.tts.models.KokoroTTS` respectively.
 The model can be run on CPU or GPU:

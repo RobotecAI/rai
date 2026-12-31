@@ -2,7 +2,7 @@
 
 # RAI Perception
 
-RAI Perception brings powerful computer vision capabilities to your ROS2 applications. It integrates [GroundingDINO](https://github.com/IDEA-Research/GroundingDINO) and [Grounded-SAM-2](https://github.com/RobotecAI/Grounded-SAM-2) to detect objects, create segmentation masks, and calculate gripping points.
+RAI Perception brings powerful computer vision capabilities to your ROS2 applications. It integrates [GroundingDINO](https://github.com/IDEA-Research/GroundingDINO) (through its [Hugging Face transformers implementation](https://huggingface.co/docs/transformers/model_doc/grounding-dino)) and [Grounded-SAM-2](https://github.com/RobotecAI/Grounded-SAM-2) to detect objects, create segmentation masks, and calculate gripping points.
 
 The package includes model-agnostic ROS2 service nodes (`DetectionService` and `SegmentationService`) that provide detection and segmentation capabilities. Legacy agents (`GroundedSamAgent` and `GroundingDinoAgent`) are deprecated in favor of these services. It also provides tools that work seamlessly with [RAI LLM agents](../tutorials/walkthrough.md) to build conversational robot scenarios, including `GetObjectPositionsTool` for general spatial reasoning and `GetObjectGrippingPointsTool` for advanced gripping strategies.
 
@@ -10,8 +10,8 @@ The package includes model-agnostic ROS2 service nodes (`DetectionService` and `
 
 Before installing `rai-perception`, ensure you have:
 
-1. **ROS2 installed** (Jazzy recommended, or Humble). If you don't have ROS2 yet, follow the official ROS2 installation guide for [jazzy](https://docs.ros.org/en/jazzy/Installation.html) or [humble](https://docs.ros.org/en/humble/Installation.html).
-2. **Python 3.8+** and `pip` installed (usually pre-installed on Ubuntu).
+1. **ROS2 Jazzy installed**. If you don't have ROS2 yet, follow the official [ROS2 Jazzy installation guide](https://docs.ros.org/en/jazzy/Installation.html).
+2. **Python 3.12** and `pip` installed (usually pre-installed on Ubuntu).
 3. **NVIDIA GPU** with CUDA support (required for optimal performance).
 4. **wget** installed (required for downloading model weights):
     ```bash
@@ -23,11 +23,7 @@ Before installing `rai-perception`, ensure you have:
 **Step 1:** Source ROS2 in your terminal:
 
 ```bash
-# For ROS2 Jazzy (recommended)
 source /opt/ros/jazzy/setup.bash
-
-# For ROS2 Humble
-source /opt/ros/humble/setup.bash
 ```
 
 **Step 2:** Install ROS2 dependencies. `rai-perception` requires its ROS2 packages that needs to be installed separately:
@@ -37,7 +33,7 @@ source /opt/ros/humble/setup.bash
 sudo apt update
 
 # Install rai_interfaces as a debian package
-sudo apt install ros-jazzy-rai-interfaces  # or ros-humble-rai-interfaces for Humble
+sudo apt install ros-jazzy-rai-interfaces
 ```
 
 **Step 3:** Install `rai-perception` via pip:
@@ -53,7 +49,7 @@ pip install rai-perception
 > To avoid sourcing ROS2 in every new terminal, add the source command to your `~/.bashrc` file:
 >
 > ```bash
-> echo "source /opt/ros/jazzy/setup.bash" >> ~/.bashrc  # or humble
+> echo "source /opt/ros/jazzy/setup.bash" >> ~/.bashrc
 > ```
 
 <!--- --8<-- [end:sec1] -->
@@ -71,7 +67,7 @@ After installing `rai-perception`, launch the perception services:
 **Step 1:** Open a terminal and source ROS2:
 
 ```bash
-source /opt/ros/jazzy/setup.bash  # or humble
+source /opt/ros/jazzy/setup.bash
 ```
 
 **Step 2:** Launch the perception services:
@@ -81,7 +77,7 @@ python -m rai_perception.scripts.run_perception_services
 ```
 
 > [!NOTE]
-> The weights will be downloaded to `~/.cache/rai` directory on first use.
+> The weights will be downloaded to `~/.cache/rai/vision/weights/` on first use: Grounding DINO as the [`IDEA-Research/grounding-dino-tiny`](https://huggingface.co/IDEA-Research/grounding-dino-tiny) checkpoint (pinned revision, safetensors only) in `grounding-dino-tiny/`, and SAM 2 as `sam2_hiera_large.pt`. A `groundingdino_swint_ogc.pth` file left there by older versions is no longer used and can be deleted.
 
 > [!NOTE] > **Legacy Service Names:** The services register both new service names (`/detection`, `/segmentation`) and legacy service names (`/grounding_dino_classify`, `/grounded_sam_segment`) for backward compatibility. Legacy service names will be removed in a future release. Migrate your code to use the new service names.
 
@@ -96,7 +92,7 @@ The `rai_perception/talker.py` example demonstrates how to use the perception se
 **Step 1:** Open a terminal and source ROS2:
 
 ```bash
-source /opt/ros/jazzy/setup.bash  # or humble
+source /opt/ros/jazzy/setup.bash
 ```
 
 **Step 2:** Launch the perception services:
@@ -108,7 +104,7 @@ python -m rai_perception.scripts.run_perception_services
 **Step 3:** In a different terminal (remember to source ROS2 first), run the example client:
 
 ```bash
-source /opt/ros/jazzy/setup.bash  # or humble
+source /opt/ros/jazzy/setup.bash
 python -m rai_perception.examples.talker --ros-args -p image_path:="<path-to-image>"
 ```
 

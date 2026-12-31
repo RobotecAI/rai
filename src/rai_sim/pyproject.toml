@@ -1,9 +1,11 @@
 [project]
 name = "rai-sim"
-version = "0.0.2"
+version = "0.1.0"
 description = "Package to run simulations"
 readme = "README.md"
-requires-python = ">=3.10,<3.13"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.12,<3.13"
 authors = [
     { name = "Jakub Matejczyk", email = "jakub.matejczyk@robotec.ai" },
     { name = "Magdalena Kotynia", email = "magdalena.kotynia@robotec.ai" },
@@ -12,7 +14,6 @@ authors = [
 classifiers = [
     "Programming Language :: Python :: 3",
     "Development Status :: 4 - Beta",
-    "License :: OSI Approved :: Apache Software License",
 ]
 dependencies = [
     "PyYAML",
@@ -24,5 +25,5 @@ module-root = ""
 module-name = "rai_sim"
 
 [build-system]
-requires = ["uv_build>=0.11.3,<0.12"]
+requires = ["uv_build>=0.13.0,<0.14"]
 build-backend = "uv_build"
