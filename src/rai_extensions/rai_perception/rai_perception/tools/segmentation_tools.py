@@ -343,11 +343,7 @@ class GetGrabbingPointTool(BaseTool):
         assert resolved is not None
         future = self._call_gsam_node(camera_img_msg, resolved)
 
-        ret = []
         resolved = get_future_result(future, timeout_sec=60.0)
-        if resolved is not None:
-            for img_msg in resolved.masks:
-                ret.append(convert_ros_img_to_base64(img_msg))
         assert resolved is not None
         rets = []
         for mask_msg in resolved.masks:
