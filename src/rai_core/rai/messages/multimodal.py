@@ -27,12 +27,12 @@ class MultimodalMessage(BaseMessage):
     ----------
     images : Optional[List[str]]
         List of base64 encoded images.
-    audios : Optional[Any]
-        List of base64 encoded audios.
+    audios : Optional[List[str]]
+        Base64-encoded WAV files for human messages only.
     """
 
     images: Optional[List[str]] = None
-    audios: Optional[Any] = None
+    audios: Optional[List[str]] = None
 
     def __init__(
         self,
@@ -40,8 +40,8 @@ class MultimodalMessage(BaseMessage):
     ):
         super().__init__(**kwargs)  # type: ignore
 
-        if self.audios not in [None, []]:
-            raise ValueError("Audio is not yet supported")
+        if self.audios and not isinstance(self, HumanMultimodalMessage):
+            raise ValueError("Only human messages support audio input")
 
         _content: List[Union[str, Dict[str, Union[Dict[str, str], str]]]] = []
 
@@ -61,6 +61,11 @@ class MultimodalMessage(BaseMessage):
                 for image in self.images
             ]
             _content.extend(_image_content)
+        if self.audios:
+            _content.extend(
+                {"type": "audio", "base64": audio, "mime_type": "audio/wav"}
+                for audio in self.audios
+            )
         self.content = _content
 
 
@@ -70,22 +75,24 @@ class HumanMultimodalMessage(HumanMessage, MultimodalMessage):
         new_args = []
         for k, v in args:
             if k == "content":
-                v = [c for c in v if c["type"] != "image_url"]
+                v = self._text_content()
             elif k == "images":
                 imgs_summary = [image[0:10] + "..." for image in v]
                 v = f"{len(v)} base64 encoded images: [{', '.join(imgs_summary)}]"
+            elif k == "audios" and v:
+                v = f"{len(v)} WAV files"
             new_args.append((k, v))
         return new_args
 
-    def _no_img_content(self):
-        return [c for c in self.content if c["type"] != "image_url"]
+    def _text_content(self):
+        return [c for c in self.content if c["type"] == "text"]
 
     def pretty_repr(self, html: bool = False) -> str:
         title = get_msg_title_repr(self.type.title() + " Message", bold=html)
         # TODO: handle non-string content.
         if self.name is not None:
             title += f"\nName: {self.name}"
-        return f"{title}\n\n{self._no_img_content()}"
+        return f"{title}\n\n{self._text_content()}"
 
 
 class SystemMultimodalMessage(SystemMessage, MultimodalMessage):

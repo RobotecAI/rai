@@ -13,9 +13,11 @@
 # limitations under the License.
 
 
+from pathlib import Path
+
 import pytest
 from langchain_core.messages import BaseMessage as LangchainBaseMessage
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, convert_to_openai_messages
 from PIL import Image, ImageChops
 from pydub import AudioSegment
 from rai.communication import HRIMessage
@@ -82,6 +84,39 @@ def test_to_langchain_human():
     assert langchain_message.content == "Hi there"
 
 
+def test_human_multimodal_round_trip(image):
+    wav = Path(__file__).resolve().parents[1] / "resources" / "sine_wave.wav"
+    audio = AudioSegment.from_wav(wav)
+    message = HRIMessage(
+        text="Describe this", images=[image], audios=[audio], message_author="human"
+    )
+
+    converted = message.to_langchain()
+    assert [part["type"] for part in converted.content] == [
+        "text",
+        "image_url",
+        "audio",
+    ]
+    restored = HRIMessage.from_langchain(converted)
+    assert restored.text == message.text
+    assert ImageChops.difference(restored.images[0], image).getbbox() is None
+    assert restored.audios == [audio]
+
+
+def test_audio_only_preserves_clip_order(audio):
+    clips = [audio[:100], audio[:250]]
+    message = HRIMessage(audios=clips, message_author="human")
+
+    converted = message.to_langchain()
+    assert HRIMessage.from_langchain(converted).audios == clips
+
+    payload = convert_to_openai_messages(converted)
+    blocks = [part for part in payload["content"] if part["type"] == "input_audio"]
+    assert [part["input_audio"] for part in blocks] == [
+        {"data": HRIMessage._audio_to_base64(clip), "format": "wav"} for clip in clips
+    ]
+
+
 def test_to_langchain_ai_multimodal(image, audio):
     message = HRIMessage(
         text="Response",
@@ -93,10 +128,8 @@ def test_to_langchain_ai_multimodal(image, audio):
         seq_end=True,
     )
 
-    with pytest.raises(
-        ValueError
-    ):  # NOTE: update when https://github.com/RobotecAI/rai/issues/370 is resolved
-        _ = message.to_langchain()
+    with pytest.raises(ValueError, match="Only human messages support audio input"):
+        message.to_langchain()
 
 
 def test_to_langchain_ai_images_only(image):
