@@ -14,11 +14,13 @@
 
 import threading
 import time
-from multiprocessing import Pool
+from contextlib import ExitStack
+from multiprocessing import Pool, get_context
 from typing import Any, List, Literal
 from unittest.mock import MagicMock
 
 import pytest
+import rclpy.executors
 from nav2_msgs.action import NavigateToPose
 from PIL import Image
 from pydub import AudioSegment
@@ -370,6 +372,81 @@ def test_ros2_connector_shutdown_does_not_hang(
         connector = ROS2Connector(executor_type=executor_type)
         connector.shutdown()
         assert not connector._thread.is_alive()
+
+
+def _shutdown_during_wait_set_construction() -> None:
+    rclpy.init()
+    connector = ROS2Connector(executor_type="multi_threaded")
+    handle = connector.node.create_subscription(
+        String, "shutdown_wait_set", lambda msg: None, 1
+    ).handle
+    spin = connector._thread
+    acquired = threading.Event()
+    resume = threading.Event()
+    errors = []
+
+    class PausedWaitSet(ExitStack):
+        def enter_context(self, cm):
+            result = super().enter_context(cm)
+            if cm is handle and threading.current_thread() is spin:
+                # Keep a silent subscription alive, but let shutdown run before
+                # the executor acquires its wake guards. Without a guard the
+                # wait set can block forever, even after node destruction.
+                acquired.set()
+                assert resume.wait(5), (
+                    "Shutdown did not reach join or guard destruction"
+                )
+            return result
+
+    # Resume at whichever happens first. The old shutdown order destroyed
+    # the guard before joining spin, leaving no way to wake the wait set.
+    join = spin.join
+    guard = connector._executor._guard
+    destroy = guard.destroy
+
+    def join_spin(*args, **kwargs):
+        resume.set()
+        return join(*args, **kwargs)
+
+    def destroy_guard():
+        destroy()
+        resume.set()
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(
+            threading, "excepthook", lambda args: errors.append(args.exc_value)
+        )
+        patch.setattr(spin, "join", join_spin)
+        patch.setattr(guard, "destroy", destroy_guard)
+        patch.setattr(rclpy.executors, "ExitStack", PausedWaitSet)
+        connector._executor.wake()
+        try:
+            assert acquired.wait(5), "Spin did not acquire the subscription"
+        finally:
+            connector.shutdown()
+    assert not spin.is_alive()
+    assert not errors, errors
+    rclpy.shutdown()
+
+
+def test_shutdown_during_wait_set_construction() -> None:
+    # A regression leaves a non-daemon thread stuck in rcl_wait. Isolate it
+    # so the rest of the test suite can still finish.
+    process = get_context("spawn").Process(
+        target=_shutdown_during_wait_set_construction
+    )
+    process.start()
+    try:
+        process.join(timeout=15)
+        assert not process.is_alive(), (
+            "Connector shutdown hung while building the wait set"
+        )
+        assert process.exitcode == 0
+    finally:
+        if process.is_alive():
+            process.kill()
+            process.join()
+        process.close()
 
 
 @pytest.mark.timeout(15)
