@@ -2653,7 +2653,7 @@ requires-dist = [
 
 [[package]]
 name = "rai-core"
-version = "2.15.1"
+version = "2.15.2"
 source = { editable = "src/rai_core" }
 dependencies = [
     { name = "coloredlogs" },
