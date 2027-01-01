@@ -69,7 +69,17 @@ class ToolRunner(RunnableCallable):
         if not isinstance(message, AIMessage):
             raise ValueError("Last message is not an AIMessage")
 
+        interrupt = config.get("configurable", {}).get("rai_interrupt_event")
+
         def run_one(call: ToolCall):
+            # The executor may have queued more calls from the interrupted turn.
+            if interrupt is not None and interrupt.is_set():
+                return ToolMessage(
+                    content="Agent interrupted before calling this tool.",
+                    name=call["name"],
+                    tool_call_id=call["id"],
+                    status="error",
+                )
             self.logger.info(f"Running tool: {call['name']}, args: {call['args']}")
             artifact = None
 
@@ -116,9 +126,21 @@ class ToolRunner(RunnableCallable):
                     status="error",
                 )
             except Exception as e:
-                self.logger.info(f'Error in "{call["name"]}", error: {e}')
+                # Raw exception text can contain credentials or internal addresses.
+                self.logger.exception(f'Error in "{call["name"]}": {type(e).__name__}')
+                if interrupt is not None and interrupt.is_set():
+                    # An interrupted wait does not guarantee that motion stopped.
+                    error_message = (
+                        "Agent interrupted. Cancellation not confirmed. "
+                        "The robot may still be moving."
+                    )
+                else:
+                    error_message = (
+                        f"Tool '{call['name']}' failed with {type(e).__name__}. "
+                        "Please try again or rephrase your request."
+                    )
                 output = ToolMessage(
-                    content=f"Failed to run tool. Error: {e}",
+                    content=error_message,
                     name=call["name"],
                     tool_call_id=call["id"],
                     status="error",

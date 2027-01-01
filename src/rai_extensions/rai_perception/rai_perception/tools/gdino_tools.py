@@ -327,13 +327,20 @@ class GetDistanceToObjectsTool(GroundingDinoBaseTool):
         conversion_ratio: float = 0.001,
     ) -> List[DistanceMeasurement]:
         depth_arr = convert_ros_img_to_ndarray(depth_img)
+        height, width = depth_arr.shape[:2]
         ret = []
         for detection in detections:
-            x_min = int(detection.bbox.x_center - (0.5 * detection.bbox.width))
-            x_max = int(detection.bbox.x_center + (0.5 * detection.bbox.width))
-            y_min = int(detection.bbox.y_center - (0.5 * detection.bbox.height))
-            y_max = int(detection.bbox.y_center + (0.5 * detection.bbox.height))
-            roi = depth_arr[x_min:x_max, y_min:y_max]
+            x_min = max(0, int(detection.bbox.x_center - (0.5 * detection.bbox.width)))
+            x_max = min(
+                width, int(detection.bbox.x_center + (0.5 * detection.bbox.width))
+            )
+            y_min = max(0, int(detection.bbox.y_center - (0.5 * detection.bbox.height)))
+            y_max = min(
+                height, int(detection.bbox.y_center + (0.5 * detection.bbox.height))
+            )
+            if x_min >= x_max or y_min >= y_max:
+                continue
+            roi = depth_arr[y_min:y_max, x_min:x_max]
             mean = np.mean(roi)
             std_dev = np.std(roi)
 

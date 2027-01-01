@@ -171,6 +171,48 @@ def test_memory_store_or_update_merges_nearby(real_memory):
     assert results[0].detection_source == "GroundedSAM"
 
 
+def test_memory_query_by_location_returns_closest_first(real_memory):
+    """Test query_by_location orders annotations by distance, not by insertion."""
+    for x in (0.4, 0.1, 0.3):
+        real_memory.store_annotation(
+            object_class="cup",
+            pose=make_pose(x, 0.0),
+            confidence=0.9,
+            timestamp=1234567890,
+            detection_source="GroundingDINO",
+            source_frame="camera_frame",
+            location_id=TEST_LOCATION_ID,
+        )
+
+    results = real_memory.query_by_location(Point(x=0.0, y=0.0, z=0.0), radius=0.5)
+
+    assert [a.pose.position.x for a in results] == [0.1, 0.3, 0.4]
+
+
+def test_memory_store_or_update_merges_into_closest(real_memory):
+    """Test a detection in reach of two cups updates the one it is closest to."""
+
+    def detect(x: float) -> str:
+        return real_memory.store_or_update_annotation(
+            object_class="cup",
+            pose=make_pose(x, 0.0),
+            confidence=0.9,
+            timestamp=1234567890,
+            detection_source="GroundingDINO",
+            source_frame="camera_frame",
+            location_id=TEST_LOCATION_ID,
+            merge_threshold=0.5,
+        )
+
+    left, right = detect(0.0), detect(0.6)
+    assert left != right
+
+    assert detect(0.45) == right
+
+    cups = real_memory.query_by_class("cup")
+    assert {a.id: a.pose.position.x for a in cups} == {left: 0.0, right: 0.45}
+
+
 def test_memory_store_or_update_creates_separate_for_different_classes(real_memory):
     """Test store_or_update_annotation creates separate annotations for different classes."""
     annotation_id1 = real_memory.store_or_update_annotation(

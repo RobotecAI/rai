@@ -3,14 +3,16 @@ name = "rai_finetune"
 version = "0.1.0-alpha"
 description = "RAI fine-tuning utilities using Unsloth - standalone package"
 readme = "README.md"
-requires-python = ">=3.10,<3.12"  # Python3.10 is recommended for better compatibility with other Rai components' setup.
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.10,<3.12"  # unsloth has Dynamo issues on Python 3.12; the rest of RAI requires 3.12, so use a separate venv.
 authors = [{ name = "Julia Jia", email = "juliajster@gmail.com" }]
 dependencies = [
     # Core ML dependencies
     "torch>=2.4.0",
     "torchvision>=0.19.0",
     "transformers>=4.51.3",
-    "datasets>=3.4.1,<4.0.0",
+    "datasets>=3.4.1,<5.0.0",  # unsloth requires datasets<5 (the 5.0.1 security fix is not reachable yet)
     "accelerate>=0.34.1",
     # Unsloth for efficient fine-tuning (with zoo dependency)
     "unsloth[colab-new]",
@@ -20,7 +22,7 @@ dependencies = [
     # Scientific computing and utilities
     "numpy>=1.21.0,<1.25.0",
     "scipy>=1.7.0,<1.12.0",
-    "scikit-learn>=1.0.0,<1.4.0",
+    "scikit-learn>=1.5.0,<2.0.0",
     "tqdm>=4.60.0,<4.67.0",
     # Hugging Face Hub integration
     "huggingface-hub>=0.34.0,<0.37.0",  # Required by unsloth[colab-new], Python 3.10 compatible
@@ -33,7 +35,7 @@ dependencies = [
     # GGUF conversion and Ollama compatibility
     "llama-cpp-python>=0.1.0,<0.3.0",
     "sentencepiece>=0.2.0,<0.3.0",  # Required by unsloth[colab-new], Python 3.10 compatible
-    "protobuf>=3.20.0,<4.22.0",
+    "protobuf>=5.29.6,<7.0.0",
     "mistral-common>=1.0.0,<2.0.0",
 ]
 
@@ -54,5 +56,5 @@ module-root = ""
 module-name = "rai_finetune"
 
 [build-system]
-requires = ["uv_build>=0.11.3,<0.12"]
+requires = ["uv_build>=0.13.0,<0.14"]
 build-backend = "uv_build"

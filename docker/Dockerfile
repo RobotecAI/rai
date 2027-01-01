@@ -46,7 +46,6 @@ RUN apt update && apt install -y --no-install-recommends \
     libglu1-mesa-dev \
     libxcb-xinerama0 \
     libfontconfig1-dev \
-    libnvidia-gl-470 \
     libxcb-xkb-dev \
     libxkbcommon-x11-dev \
     libxkbcommon-dev \
