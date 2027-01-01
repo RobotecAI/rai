@@ -25,6 +25,7 @@ import rclpy.node
 import rclpy.time
 from rclpy.duration import Duration
 from rclpy.executors import (
+    Executor,
     ExternalShutdownException,
     MultiThreadedExecutor,
     SingleThreadedExecutor,
@@ -46,6 +47,37 @@ from rai.communication.ros2.connectors.service_mixin import ROS2ServiceMixin
 from rai.communication.ros2.messages import ROS2Message
 
 T = TypeVar("T", bound=ROS2Message)
+
+
+class _ExecutorThread(threading.Thread):
+    """Keep the executor alive until both the spin loop and its workers exit."""
+
+    def __init__(self, executor: Executor):
+        super().__init__()
+        self._executor = executor
+        self._stop_spinning = Future()
+
+    def run(self) -> None:
+        try:
+            self._executor.spin_until_future_complete(self._stop_spinning)
+        except ExternalShutdownException:
+            # The ROS context was shut down while the executor was waiting.
+            pass
+
+    def shutdown(self) -> None:
+        # Completing the future wakes spin even when the executor has no nodes.
+        # Shutting down the executor while spin builds its wait set can hang.
+        if not self._stop_spinning.done():
+            self._stop_spinning.set_result(None)
+        self.join()
+
+        # Jazzy's MultiThreadedExecutor destroys its guard before joining the
+        # pool. A queued handler can still trigger that guard as it starts.
+        # Once spin has exited there are no more submissions, so drain it first.
+        pool = getattr(self._executor, "_executor", None)
+        if isinstance(pool, ThreadPoolExecutor):
+            pool.shutdown(wait=True)
+        self._executor.shutdown()
 
 
 class ROS2BaseConnector(ROS2ActionMixin, ROS2ServiceMixin, BaseConnector[T]):
@@ -165,23 +197,12 @@ class ROS2BaseConnector(ROS2ActionMixin, ROS2ServiceMixin, BaseConnector[T]):
             raise ValueError(f"Invalid executor type: {self._executor_type}")
 
         self._executor.add_node(self._node)
-        # Spin until shutdown() completes this future. Completing it wakes the
-        # executor, so the thread exits at once. Calling Executor.shutdown()
-        # while spin() runs in another thread can leave spin() waiting forever.
-        self._stop_spinning = Future()
-        self._thread = threading.Thread(target=self._spin)
+        self._thread = _ExecutorThread(self._executor)
         self._thread.start()
         self.last_executor_performance_time = time.time()
 
         # cache for last received messages
         self.last_msg: Dict[str, T] = {}
-
-    def _spin(self) -> None:
-        try:
-            self._executor.spin_until_future_complete(self._stop_spinning)
-        except ExternalShutdownException:
-            # The ROS context was shut down while the executor was waiting.
-            pass
 
     def _executor_performance_callback(self) -> None:
         """Monitor executor performance and log warnings if it falls behind schedule.
@@ -572,16 +593,7 @@ class ROS2BaseConnector(ROS2ActionMixin, ROS2ServiceMixin, BaseConnector[T]):
 
     def shutdown(self):
         """Stop the spin thread and drain executor callbacks before cleanup."""
-        if not self._stop_spinning.done():
-            self._stop_spinning.set_result(None)
-        self._thread.join()
-        # Jazzy's MultiThreadedExecutor destroys its guard before joining the
-        # pool. A queued handler can still trigger that guard as it starts.
-        # Once spin has exited there are no more submissions, so drain it first.
-        pool = getattr(self._executor, "_executor", None)
-        if isinstance(pool, ThreadPoolExecutor):
-            pool.shutdown(wait=True)
-        self._executor.shutdown()
+        self._thread.shutdown()
         self._tf_listener.unregister()
         self._actions_api.shutdown()
         self._topic_api.shutdown()

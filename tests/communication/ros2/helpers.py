@@ -24,6 +24,7 @@ import pytest
 import rclpy
 from nav2_msgs.action import NavigateToPose
 from pydub import AudioSegment
+from rai.communication.ros2.connectors.base import _ExecutorThread
 from rai.communication.ros2.image_bridge import CvBridge
 from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
 from rclpy.action.server import ServerGoalHandle
@@ -319,15 +320,15 @@ class ClockPublisher(Node):
 
 def multi_threaded_spinner(
     nodes: List[Node],
-) -> Tuple[List[MultiThreadedExecutor], List[threading.Thread]]:
+) -> Tuple[List[MultiThreadedExecutor], List[_ExecutorThread]]:
     executors: List[MultiThreadedExecutor] = []
-    executor_threads: List[threading.Thread] = []
+    executor_threads: List[_ExecutorThread] = []
     for node in nodes:
         executor = MultiThreadedExecutor()
         executor.add_node(node)
         executors.append(executor)
     for executor in executors:
-        executor_thread = threading.Thread(target=executor.spin)
+        executor_thread = _ExecutorThread(executor)
         executor_thread.daemon = True
         executor_thread.start()
         executor_threads.append(executor_thread)
@@ -335,7 +336,7 @@ def multi_threaded_spinner(
 
 
 def shutdown_executors_and_threads(
-    executors: List[MultiThreadedExecutor], threads: List[threading.Thread]
+    executors: List[MultiThreadedExecutor], threads: List[_ExecutorThread]
 ) -> None:
     # Collect all nodes first (before shutting down executors)
     all_nodes = []
@@ -376,29 +377,8 @@ def shutdown_executors_and_threads(
             except InvalidHandle:
                 pass  # The test already destroyed the timer.
 
-    # Give executor a moment to process timer cancellations and remove them from wait list
-    # Use shorter sleep to reduce chance of accessing invalid state
-    try:
-        time.sleep(0.05)
-    except Exception:
-        pass
-
-    # Now shutdown executors to stop spinning threads
-    for executor in executors:
-        try:
-            if executor is not None:
-                executor.shutdown()
-        except (AttributeError, RuntimeError, Exception):
-            # Executor may already be shut down or in invalid state
-            pass
-
-    # Wait for threads to actually finish (shutdown() is async)
     for thread in threads:
-        try:
-            if thread is not None and thread.is_alive():
-                thread.join(timeout=2.0)
-        except (AttributeError, RuntimeError, Exception):
-            pass
+        thread.shutdown()
 
     # Clean up any remaining nodes (after executors are shut down and threads joined)
     # Only destroy nodes that haven't been destroyed yet
