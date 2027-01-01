@@ -537,6 +537,7 @@ def test_get_transform_tool(ros_setup: None, request: pytest.FixtureRequest) -> 
         assert "translation" in response
         assert "rotation" in response
     finally:
+        connector.shutdown()
         shutdown_executors_and_threads(executors, threads)
 
 
@@ -722,4 +723,5 @@ def test_get_ros2_transform_configured_tool_run(
         assert "translation" in response
         assert "rotation" in response
     finally:
+        connector.shutdown()
         shutdown_executors_and_threads(executors, threads)

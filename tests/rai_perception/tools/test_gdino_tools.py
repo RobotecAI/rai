@@ -237,14 +237,16 @@ class TestGetDistanceToObjectsTool:
         return tool
 
     def test_get_distance_from_detections(self, distance_tool):
-        """Test _get_distance_from_detections calculates distances."""
-        # Create mock depth image data
-        depth_arr = np.ones((200, 200), dtype=np.uint16) * 1000  # 1 meter in mm
+        """Test _get_distance_from_detections uses row/col (y, x) depth coordinates."""
+        # Non-square depth image (height=100, width=200): 4.0m background,
+        # 1.0m object placed off-center at x in [130, 170), y in [15, 35).
+        depth_arr = np.full((100, 200), 4000, dtype=np.uint16)
+        depth_arr[15:35, 130:170] = 1000
 
-        detection1 = DetectionData(
+        detection = DetectionData(
             class_name="dinosaur",
             confidence=0.9,
-            bbox=BoundingBox(x_center=50.0, y_center=50.0, width=40.0, height=40.0),
+            bbox=BoundingBox(x_center=150.0, y_center=25.0, width=40.0, height=20.0),
         )
 
         with patch(
@@ -252,12 +254,75 @@ class TestGetDistanceToObjectsTool:
             return_value=depth_arr,
         ):
             measurements = distance_tool._get_distance_from_detections(
-                MagicMock(), [detection1], sigma_threshold=1.0, conversion_ratio=0.001
+                MagicMock(), [detection], sigma_threshold=1.0, conversion_ratio=0.001
             )
 
             assert len(measurements) == 1
             assert measurements[0][0] == "dinosaur"
-            assert isinstance(measurements[0][1], (int, float))
+            assert measurements[0][1] == pytest.approx(1.0)
+
+    def test_get_distance_from_detections_boundary_and_invalid_boxes(
+        self, distance_tool
+    ):
+        """Test clipping for edge boxes and skipping for out-of-bounds/zero-area boxes."""
+        depth_arr = np.full((100, 200), 4000, dtype=np.uint16)
+        depth_arr[0:15, 0:15] = 1500  # top-left clipped region
+        depth_arr[85:100, 185:200] = 2500  # bottom-right clipped region
+
+        detections = [
+            # Partially outside left/top edge -> clips to [0:15, 0:15]
+            DetectionData(
+                class_name="top_left",
+                confidence=0.9,
+                bbox=BoundingBox(x_center=5.0, y_center=5.0, width=20.0, height=20.0),
+            ),
+            # Partially outside right/bottom edge -> clips to [85:100, 185:200]
+            DetectionData(
+                class_name="bottom_right",
+                confidence=0.9,
+                bbox=BoundingBox(
+                    x_center=195.0, y_center=95.0, width=20.0, height=20.0
+                ),
+            ),
+            # Entirely outside image (positive and negative coordinates)
+            DetectionData(
+                class_name="outside_pos",
+                confidence=0.8,
+                bbox=BoundingBox(
+                    x_center=250.0, y_center=150.0, width=20.0, height=20.0
+                ),
+            ),
+            DetectionData(
+                class_name="outside_neg",
+                confidence=0.8,
+                bbox=BoundingBox(
+                    x_center=-30.0, y_center=-20.0, width=10.0, height=10.0
+                ),
+            ),
+            # Zero-area bounding boxes
+            DetectionData(
+                class_name="zero_width",
+                confidence=0.8,
+                bbox=BoundingBox(x_center=50.0, y_center=50.0, width=0.0, height=20.0),
+            ),
+            DetectionData(
+                class_name="zero_height",
+                confidence=0.8,
+                bbox=BoundingBox(x_center=50.0, y_center=50.0, width=20.0, height=0.0),
+            ),
+        ]
+
+        with patch(
+            "rai_perception.tools.gdino_tools.convert_ros_img_to_ndarray",
+            return_value=depth_arr,
+        ):
+            measurements = distance_tool._get_distance_from_detections(
+                MagicMock(), detections, sigma_threshold=1.0, conversion_ratio=0.001
+            )
+
+        assert [m[0] for m in measurements] == ["top_left", "bottom_right"]
+        assert measurements[0][1] == pytest.approx(1.5)
+        assert measurements[1][1] == pytest.approx(2.5)
 
     def test_get_distance_tool_run(self, distance_tool, mock_connector):
         """Test GetDistanceToObjectsTool._run."""
