@@ -19,43 +19,8 @@ permissions:
   contents: read
 
 jobs:
-  check-release-push:
-    if: >-
-      github.event_name == 'pull_request' && !github.event.pull_request.draft &&
-      github.base_ref == 'main' && github.head_ref == 'development' &&
-      github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      reuse: ${{ steps.check.outputs.reuse }}
-    steps:
-      - name: Check for an identical development push build
-        id: check
-        # If GitHub cannot confirm both the tree and the run, build the PR.
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          repo="repos/$GITHUB_REPOSITORY"
-          head_tree=$(gh api "$repo/git/commits/$HEAD_SHA" --jq .tree.sha)
-          merge_tree=$(gh api "$repo/git/commits/$GITHUB_SHA" --jq .tree.sha)
-          if [[ "$head_tree" =~ ^[0-9a-f]{40}$ && "$head_tree" == "$merge_tree" ]]; then
-            runs="$repo/actions/workflows/build-and-test.yml/runs"
-            reuse=$(gh api "$runs?event=push&branch=development&head_sha=$HEAD_SHA" \
-              --jq '.workflow_runs | any(.status == "queued" or .status == "in_progress" or .conclusion == "success")')
-            echo "reuse=$reuse" >> "$GITHUB_OUTPUT"
-          fi
-
   build-and-test-ros2:
-    needs: check-release-push
-    # The push supplies the required Jazzy check and the Codecov baseline.
-    # A skipped release lookup is normal on pushes and non-release PRs.
-    if: >-
-      !cancelled() && !github.event.pull_request.draft &&
-      needs.check-release-push.outputs.reuse != 'true'
+    if: github.event.pull_request.draft == false
 
     runs-on: ubuntu-24.04
 
