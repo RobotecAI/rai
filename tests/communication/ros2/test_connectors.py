@@ -17,7 +17,7 @@ import time
 from contextlib import ExitStack
 from multiprocessing import Pool, get_context
 from typing import Any, List, Literal
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 import rclpy.executors
@@ -30,6 +30,7 @@ from rai.communication.ros2 import (
     ROS2HRIMessage,
     ROS2Message,
 )
+from rai.communication.ros2.connectors import base
 from rclpy.callback_groups import (
     CallbackGroup,
     MutuallyExclusiveCallbackGroup,
@@ -52,6 +53,43 @@ from .helpers import (
 )
 
 _ = ros_setup  # Explicitly use the fixture to prevent pytest warnings
+
+
+def test_executor_warns_once_then_recovers_after_delay(ros_setup: None):
+    connector = ROS2Connector(executor_type="single_threaded")
+    try:
+        # Drive the callback ourselves without changing the clock for ROS threads.
+        connector._executor_performance_timer.cancel()
+        connector.last_executor_performance_time = 10.0
+        with (
+            patch.object(base, "time") as clock,
+            patch.object(connector, "logger") as log,
+        ):
+            clock.time.side_effect = [13.0, 14.0]
+            connector._executor_performance_callback()
+            assert connector.last_executor_performance_time == 13.0
+            connector._executor_performance_callback()
+            assert connector.last_executor_performance_time == 14.0
+
+        log.warning.assert_called_once()
+        warning = log.warning.call_args.args[0]
+        assert "SingleThreadedExecutor is 2.00 seconds behind" in warning
+        assert "MultiThreadedExecutor" in warning
+    finally:
+        connector.shutdown()
+
+
+def test_wait_for_transform_retries_until_available():
+    buffer = MagicMock(spec=base.Buffer)
+    buffer.can_transform.side_effect = [False, True]
+    with patch.object(base, "time") as clock:
+        clock.time.side_effect = [0.0, 0.0, 0.1]
+        assert ROS2Connector.wait_for_transform(buffer, "map", "base_link")
+
+    clock.sleep.assert_called_once_with(0.1)
+    assert buffer.can_transform.call_count == 2
+    for call in buffer.can_transform.call_args_list:
+        assert call.args[:2] == ("map", "base_link")
 
 
 def test_ros2_connector_send_message(ros_setup: None, request: pytest.FixtureRequest):
