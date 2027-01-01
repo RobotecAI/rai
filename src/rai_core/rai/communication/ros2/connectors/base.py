@@ -15,6 +15,7 @@
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from typing import Any, Callable, Dict, Final, List, Literal, Optional, Tuple, TypeVar
 
@@ -23,7 +24,11 @@ import rclpy.executors
 import rclpy.node
 import rclpy.time
 from rclpy.duration import Duration
-from rclpy.executors import MultiThreadedExecutor, SingleThreadedExecutor
+from rclpy.executors import (
+    ExternalShutdownException,
+    MultiThreadedExecutor,
+    SingleThreadedExecutor,
+)
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import QoSProfile
@@ -164,15 +169,19 @@ class ROS2BaseConnector(ROS2ActionMixin, ROS2ServiceMixin, BaseConnector[T]):
         # executor, so the thread exits at once. Calling Executor.shutdown()
         # while spin() runs in another thread can leave spin() waiting forever.
         self._stop_spinning = Future()
-        self._thread = threading.Thread(
-            target=self._executor.spin_until_future_complete,
-            args=(self._stop_spinning,),
-        )
+        self._thread = threading.Thread(target=self._spin)
         self._thread.start()
         self.last_executor_performance_time = time.time()
 
         # cache for last received messages
         self.last_msg: Dict[str, T] = {}
+
+    def _spin(self) -> None:
+        try:
+            self._executor.spin_until_future_complete(self._stop_spinning)
+        except ExternalShutdownException:
+            # The ROS context was shut down while the executor was waiting.
+            pass
 
     def _executor_performance_callback(self) -> None:
         """Monitor executor performance and log warnings if it falls behind schedule.
@@ -562,21 +571,18 @@ class ROS2BaseConnector(ROS2ActionMixin, ROS2ServiceMixin, BaseConnector[T]):
         return self._node
 
     def shutdown(self):
-        """Shutdown the connector and clean up resources.
-
-        This method:
-        1. Stops the executor thread
-        2. Unregisters the TF listener
-        3. Shuts down the action API
-        4. Shuts down the topic API
-        5. Shuts down the executor
-        6. Destroys the ROS2 node
-        """
+        """Stop the spin thread and drain executor callbacks before cleanup."""
         if not self._stop_spinning.done():
             self._stop_spinning.set_result(None)
         self._thread.join()
+        # Jazzy's MultiThreadedExecutor destroys its guard before joining the
+        # pool. A queued handler can still trigger that guard as it starts.
+        # Once spin has exited there are no more submissions, so drain it first.
+        pool = getattr(self._executor, "_executor", None)
+        if isinstance(pool, ThreadPoolExecutor):
+            pool.shutdown(wait=True)
+        self._executor.shutdown()
         self._tf_listener.unregister()
         self._actions_api.shutdown()
         self._topic_api.shutdown()
-        self._executor.shutdown()
         self._node.destroy_node()

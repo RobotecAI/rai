@@ -15,7 +15,7 @@
 import threading
 import time
 from multiprocessing import Pool
-from typing import Any, List
+from typing import Any, List, Literal
 from unittest.mock import MagicMock
 
 import pytest
@@ -362,6 +362,56 @@ def test_ros2_connector_unique_names(ros_setup: None):
 
 
 @pytest.mark.timeout(60)
-def test_ros2_connector_shutdown_does_not_hang(ros_setup: None):
+@pytest.mark.parametrize("executor_type", ["single_threaded", "multi_threaded"])
+def test_ros2_connector_shutdown_does_not_hang(
+    ros_setup: None, executor_type: Literal["single_threaded", "multi_threaded"]
+):
     for _ in range(100):
-        ROS2Connector().shutdown()
+        connector = ROS2Connector(executor_type=executor_type)
+        connector.shutdown()
+        assert not connector._thread.is_alive()
+
+
+@pytest.mark.timeout(15)
+def test_shutdown_drains_workers_before_destroying_guard_and_publishers(
+    ros_setup: None, monkeypatch: pytest.MonkeyPatch
+):
+    connector = ROS2Connector(executor_type="multi_threaded")
+    started = threading.Event()
+    draining = threading.Event()
+    published = threading.Event()
+    pool = connector._executor._executor
+    shutdown = pool.shutdown
+
+    class PausedGroup(MutuallyExclusiveCallbackGroup):
+        def beginning_execution(self, entity):
+            # Pause a real timer handler just before it triggers the executor
+            # guard. Both the guard and the publisher must outlive the handler.
+            started.set()
+            assert draining.wait(5)
+            return super().beginning_execution(entity)
+
+    def drain_workers(*args, **kwargs):
+        draining.set()
+        return shutdown(*args, **kwargs)
+
+    def publish():
+        connector.send_message(
+            ROS2Message(payload={"data": "test"}),
+            target="/shutdown_test",
+            msg_type="std_msgs/msg/String",
+        )
+
+    def callback():
+        publish()
+        published.set()
+
+    try:
+        publish()  # Cache a publisher that the worker will reuse during shutdown.
+        monkeypatch.setattr(pool, "shutdown", drain_workers)
+        connector.node.create_timer(0.001, callback, callback_group=PausedGroup())
+        assert started.wait(5)
+    finally:
+        connector.shutdown()
+
+    assert published.is_set()

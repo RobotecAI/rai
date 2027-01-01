@@ -28,6 +28,7 @@ from rai.communication.ros2.image_bridge import CvBridge
 from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
 from rclpy.action.server import ServerGoalHandle
 from rclpy.callback_groups import CallbackGroup, ReentrantCallbackGroup
+from rclpy.exceptions import InvalidHandle
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rosgraph_msgs.msg import Clock
@@ -367,23 +368,13 @@ def shutdown_executors_and_threads(
             except (AttributeError, RuntimeError, Exception):
                 pass
 
-    # Cancel all timers BEFORE shutting down executors
-    # This prevents executors from trying to call timers after they're canceled
+    # Stop test publishers from scheduling work while their executors shut down.
     for node in all_nodes:
-        try:
-            if node is not None:
-                # Try to access and cancel timers through node's internal structure
-                if hasattr(node, "_timers"):
-                    timers = node._timers
-                    if timers is not None and isinstance(timers, dict):
-                        for timer in list(timers.values()):
-                            try:
-                                if timer is not None:
-                                    timer.cancel()
-                            except (AttributeError, RuntimeError, Exception):
-                                pass
-        except (AttributeError, RuntimeError, Exception):
-            pass
+        for timer in node.timers:
+            try:
+                timer.cancel()
+            except InvalidHandle:
+                pass  # The test already destroyed the timer.
 
     # Give executor a moment to process timer cancellations and remove them from wait list
     # Use shorter sleep to reduce chance of accessing invalid state
