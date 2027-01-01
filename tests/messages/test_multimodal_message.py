@@ -13,7 +13,15 @@
 # limitations under the License.
 
 
-from rai.messages import HumanMultimodalMessage
+import base64
+from pathlib import Path
+
+import pytest
+from rai.messages import (
+    HumanMultimodalMessage,
+    SystemMultimodalMessage,
+    ToolMultimodalMessage,
+)
 
 
 class TestMultimodalMessage:
@@ -35,3 +43,26 @@ class TestMultimodalMessage:
         assert msg.text() == "Look at this image"
         # Should only return text type blocks, not image content
         assert valid_base64_image not in msg.text()
+
+    def test_human_multimodal_message_with_wav(self):
+        wav = Path(__file__).resolve().parents[1] / "resources" / "sine_wave.wav"
+        audio = base64.b64encode(wav.read_bytes()).decode("ascii")
+        msg = HumanMultimodalMessage(content="Listen", audios=[audio])
+
+        assert msg.content == [
+            {"type": "text", "text": "Listen"},
+            {"type": "audio", "base64": audio, "mime_type": "audio/wav"},
+        ]
+        assert msg.text == "Listen"
+        assert audio not in repr(msg)
+        assert audio not in str(msg)
+        assert audio not in msg.pretty_repr()
+        assert audio not in msg.pretty_repr(html=True)
+
+    @pytest.mark.parametrize(
+        "message_type, kwargs",
+        [(SystemMultimodalMessage, {}), (ToolMultimodalMessage, {"tool_call_id": "1"})],
+    )
+    def test_system_and_tool_messages_reject_audio(self, message_type, kwargs):
+        with pytest.raises(ValueError, match="Only human messages support audio input"):
+            message_type(content="Listen", audios=["audio"], **kwargs)

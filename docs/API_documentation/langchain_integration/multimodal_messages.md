@@ -1,10 +1,11 @@
 # Multimodality support
 
-RAI implements `MultimodalMessage` that allows using image and audio\* information in langchain.
+RAI's `MultimodalMessage` supports text and images in LangChain messages.
 
-!!! important "Audio is not fully supported yet"
+!!! important "Audio input"
 
-    Audio is currently added as a placeholder for future implementation.
+    Only `HumanMultimodalMessage` accepts audio. Pass a list of base64-encoded WAV files
+    as `audios` and use a model that supports audio input.
 
 ## Class Definition
 
@@ -45,9 +46,6 @@ llm.invoke(msg).pretty_print()
 # multicolored font against a black background. The text has a wavy, striped pattern,
 # incorporating red, green, and blue colors that give it a vibrantly layered appearance.
 ```
-
-Implementation of the following messages is identical: HumanMultimodalMessage,
-SystemMultimodalMessage, AIMultimodalMessage.
 
 !!! warning "ToolMultimodalMessage usage"
 
