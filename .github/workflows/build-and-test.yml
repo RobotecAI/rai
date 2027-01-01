@@ -100,6 +100,9 @@ jobs:
 
       - name: Upload test results to Codecov
         if: ${{ !cancelled() && matrix.ros_distro == 'jazzy' }}
-        uses: codecov/test-results-action@0fa95f0e1eeaafde2c782583b36b28ad0d8c77d3 # v1.2.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
+          report_type: test_results
+          files: ./junit.xml
+          disable_search: true
