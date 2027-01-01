@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import argparse
+import re
 import threading
 import time
 
@@ -37,6 +38,19 @@ from rai.tools.time import WaitForSecondsTool
 from std_srvs.srv import Trigger
 
 from rai_whoami.models import EmbodimentInfo
+
+
+
+_STOPPED_RE = re.compile(r"\bSTOPPED\b")
+_NOT_STOPPED_RE = re.compile(r"\b(?:NOT[\s_-]+STOPPED|UNSTOPPED|NON[\s_-]*STOPPED)\b")
+
+
+def _is_tractor_stopped(message: str | None) -> bool:
+    """Return True when a tractor status message reports a stopped state."""
+    if not message:
+        return False
+    text = message.upper()
+    return bool(_STOPPED_RE.search(text)) and not bool(_NOT_STOPPED_RE.search(text))
 
 
 class SafetyAgent(BaseAgent):
@@ -87,7 +101,7 @@ class SafetyAgent(BaseAgent):
         if not self.working:
             self.logger.info(f"Tractor {self.tractor_number} state: {response.message}")
 
-        if "STOPPED" in response.message and not self.working:
+        if _is_tractor_stopped(response.message) and not self.working:
             self.logger.info("---------- RAI Agent invoked ----------")
             self.working = True
             self.agent.invoke(
