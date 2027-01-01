@@ -290,8 +290,6 @@ class TestGetGrabbingPointTool:
             else:
                 return depth
 
-        # Patch convert_ros_img_to_base64 to avoid cv2 errors - GetGrabbingPointTool._run
-        # calls this function which internally uses cv2.cvtColor on empty mock images
         with (
             patch(
                 "rai_perception.components.service_utils.wait_for_ros2_services"
@@ -304,9 +302,8 @@ class TestGetGrabbingPointTool:
                 side_effect=convert_side_effect,
             ),
             patch(
-                "rai_perception.tools.segmentation_tools.convert_ros_img_to_base64",
-                return_value="mock_base64_string",
-            ),
+                "rai_perception.tools.segmentation_tools.convert_ros_img_to_base64"
+            ) as mock_convert_b64,
             patch("cv2.minAreaRect") as mock_min_area,
             patch(
                 "rai.communication.ros2.api.convert_ros_img_to_ndarray",
@@ -324,3 +321,126 @@ class TestGetGrabbingPointTool:
             assert isinstance(result, list)
             assert len(result) == 1
             assert len(result[0]) == 2  # (centroid, rotation)
+            mock_convert_b64.assert_not_called()
+
+    def test_run_empty_masks_skips_base64(self, grabbing_tool, mock_connector):
+        """Test GetGrabbingPointTool._run returns empty list with no base64 encoding."""
+        image_msg = sensor_msgs.msg.Image()
+        depth_msg = sensor_msgs.msg.Image()
+        camera_info = sensor_msgs.msg.CameraInfo()
+        camera_info.k = [500.0, 0.0, 320.0, 0.0, 500.0, 240.0, 0.0, 0.0, 1.0]
+
+        mock_connector.receive_message.side_effect = [
+            MagicMock(payload=image_msg),
+            MagicMock(payload=depth_msg),
+            MagicMock(payload=camera_info),
+        ]
+        mock_connector.node.create_client.return_value = MagicMock()
+        mock_connector.node.set_parameters(
+            [
+                Parameter(
+                    "conversion_ratio",
+                    rclpy.parameter.Parameter.Type.DOUBLE,
+                    0.001,
+                )
+            ]
+        )
+
+        gdino_response = RAIGroundingDino.Response()
+        from rai_interfaces.msg import RAIDetectionArray
+
+        gdino_response.detections = RAIDetectionArray()
+        gsam_response = RAIGroundedSam.Response()
+        gsam_response.masks = []
+
+        with (
+            patch(
+                "rai_perception.components.service_utils.wait_for_ros2_services",
+                return_value=None,
+            ),
+            patch(
+                "rai_perception.tools.segmentation_tools.get_future_result",
+                side_effect=[gdino_response, gsam_response],
+            ),
+            patch(
+                "rai_perception.tools.segmentation_tools.convert_ros_img_to_base64"
+            ) as mock_convert_b64,
+        ):
+            result = grabbing_tool._run(
+                "camera_topic", "depth_topic", "camera_info_topic", "dinosaur"
+            )
+
+        assert result == []
+        mock_convert_b64.assert_not_called()
+
+    def test_run_multiple_masks_preserves_order_and_skips_base64(
+        self, grabbing_tool, mock_connector
+    ):
+        """Test multiple masks preserve order and produce exact results without base64."""
+        image_msg = sensor_msgs.msg.Image()
+        depth_msg = sensor_msgs.msg.Image()
+        camera_info = sensor_msgs.msg.CameraInfo()
+        camera_info.k = [500.0, 0.0, 50.0, 0.0, 500.0, 50.0, 0.0, 0.0, 1.0]
+
+        mock_connector.receive_message.side_effect = [
+            MagicMock(payload=image_msg),
+            MagicMock(payload=depth_msg),
+            MagicMock(payload=camera_info),
+        ]
+        mock_connector.node.create_client.return_value = MagicMock()
+        mock_connector.node.set_parameters(
+            [
+                Parameter(
+                    "conversion_ratio",
+                    rclpy.parameter.Parameter.Type.DOUBLE,
+                    0.001,
+                )
+            ]
+        )
+
+        gdino_response = RAIGroundingDino.Response()
+        from rai_interfaces.msg import RAIDetectionArray
+
+        gdino_response.detections = RAIDetectionArray()
+
+        mask_msg1 = sensor_msgs.msg.Image()
+        mask_msg2 = sensor_msgs.msg.Image()
+        gsam_response = RAIGroundedSam.Response()
+        gsam_response.masks = [mask_msg1, mask_msg2]
+
+        mask1 = np.zeros((100, 100), dtype=np.uint8)
+        mask1[10:30, 10:30] = 255
+        mask2 = np.zeros((100, 100), dtype=np.uint8)
+        mask2[60:80, 60:80] = 255
+        depth = np.zeros((100, 100), dtype=np.uint16)
+        depth[10:30, 10:30] = 1000
+        depth[60:80, 60:80] = 2000
+
+        msg_map = {id(mask_msg1): mask1, id(mask_msg2): mask2, id(depth_msg): depth}
+
+        with (
+            patch(
+                "rai_perception.components.service_utils.wait_for_ros2_services",
+                return_value=None,
+            ),
+            patch(
+                "rai_perception.tools.segmentation_tools.get_future_result",
+                side_effect=[gdino_response, gsam_response],
+            ),
+            patch(
+                "rai_perception.tools.segmentation_tools.convert_ros_img_to_ndarray",
+                side_effect=lambda msg: msg_map[id(msg)],
+            ),
+            patch(
+                "rai_perception.tools.segmentation_tools.convert_ros_img_to_base64"
+            ) as mock_convert_b64,
+        ):
+            result = grabbing_tool._run(
+                "camera_topic", "depth_topic", "camera_info_topic", "dinosaur"
+            )
+
+        assert len(result) == 2
+        assert result[0][0][2] == pytest.approx(1.0)
+        assert result[1][0][2] == pytest.approx(2.0)
+        assert result[0][0][0] < 0.0 < result[1][0][0]
+        mock_convert_b64.assert_not_called()
