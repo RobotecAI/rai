@@ -220,6 +220,38 @@ class TestGetGrabbingPointTool:
                 assert len(centroid) == 3
                 assert isinstance(rotation, (int, float))
 
+    @pytest.mark.parametrize(
+        "mask_fill,depth",
+        [
+            (0, np.full((20, 20), 1000, dtype=np.uint16)),
+            (255, np.zeros((20, 20), dtype=np.uint16)),
+            (
+                255,
+                np.array([[-1.0, np.nan, np.inf, -np.inf] * 5] * 20, dtype=np.float32),
+            ),
+        ],
+    )
+    def test_process_mask_no_valid_depth_returns_none(
+        self, grabbing_tool, mask_fill, depth
+    ):
+        """Test _process_mask returns None instead of raising on empty point clouds."""
+        mask = np.zeros((20, 20), dtype=np.uint8)
+        mask[5:15, 5:15] = mask_fill
+        intrinsic = (500.0, 500.0, 10.0, 10.0)
+
+        with patch(
+            "rai_perception.tools.segmentation_tools.convert_ros_img_to_ndarray",
+            side_effect=[mask, depth],
+        ):
+            result = grabbing_tool._process_mask(
+                sensor_msgs.msg.Image(),
+                sensor_msgs.msg.Image(),
+                intrinsic,
+                depth_to_meters_ratio=0.001,
+            )
+
+        assert result is None
+
     def test_run(self, grabbing_tool, mock_connector):
         """Test GetGrabbingPointTool._run."""
         import rclpy
@@ -323,60 +355,8 @@ class TestGetGrabbingPointTool:
             assert len(result[0]) == 2  # (centroid, rotation)
             mock_convert_b64.assert_not_called()
 
-    def test_run_empty_masks_skips_base64(self, grabbing_tool, mock_connector):
-        """Test GetGrabbingPointTool._run returns empty list with no base64 encoding."""
-        image_msg = sensor_msgs.msg.Image()
-        depth_msg = sensor_msgs.msg.Image()
-        camera_info = sensor_msgs.msg.CameraInfo()
-        camera_info.k = [500.0, 0.0, 320.0, 0.0, 500.0, 240.0, 0.0, 0.0, 1.0]
-
-        mock_connector.receive_message.side_effect = [
-            MagicMock(payload=image_msg),
-            MagicMock(payload=depth_msg),
-            MagicMock(payload=camera_info),
-        ]
-        mock_connector.node.create_client.return_value = MagicMock()
-        mock_connector.node.set_parameters(
-            [
-                Parameter(
-                    "conversion_ratio",
-                    rclpy.parameter.Parameter.Type.DOUBLE,
-                    0.001,
-                )
-            ]
-        )
-
-        gdino_response = RAIGroundingDino.Response()
-        from rai_interfaces.msg import RAIDetectionArray
-
-        gdino_response.detections = RAIDetectionArray()
-        gsam_response = RAIGroundedSam.Response()
-        gsam_response.masks = []
-
-        with (
-            patch(
-                "rai_perception.components.service_utils.wait_for_ros2_services",
-                return_value=None,
-            ),
-            patch(
-                "rai_perception.tools.segmentation_tools.get_future_result",
-                side_effect=[gdino_response, gsam_response],
-            ),
-            patch(
-                "rai_perception.tools.segmentation_tools.convert_ros_img_to_base64"
-            ) as mock_convert_b64,
-        ):
-            result = grabbing_tool._run(
-                "camera_topic", "depth_topic", "camera_info_topic", "dinosaur"
-            )
-
-        assert result == []
-        mock_convert_b64.assert_not_called()
-
-    def test_run_multiple_masks_preserves_order_and_skips_base64(
-        self, grabbing_tool, mock_connector
-    ):
-        """Test multiple masks preserve order and produce exact results without base64."""
+    @staticmethod
+    def _run_with_masks(grabbing_tool, mock_connector, mask_arrays, depth):
         image_msg = sensor_msgs.msg.Image()
         depth_msg = sensor_msgs.msg.Image()
         camera_info = sensor_msgs.msg.CameraInfo()
@@ -398,25 +378,17 @@ class TestGetGrabbingPointTool:
             ]
         )
 
-        gdino_response = RAIGroundingDino.Response()
         from rai_interfaces.msg import RAIDetectionArray
 
+        gdino_response = RAIGroundingDino.Response()
         gdino_response.detections = RAIDetectionArray()
 
-        mask_msg1 = sensor_msgs.msg.Image()
-        mask_msg2 = sensor_msgs.msg.Image()
+        mask_msgs = [sensor_msgs.msg.Image() for _ in mask_arrays]
         gsam_response = RAIGroundedSam.Response()
-        gsam_response.masks = [mask_msg1, mask_msg2]
-
-        mask1 = np.zeros((100, 100), dtype=np.uint8)
-        mask1[10:30, 10:30] = 255
-        mask2 = np.zeros((100, 100), dtype=np.uint8)
-        mask2[60:80, 60:80] = 255
-        depth = np.zeros((100, 100), dtype=np.uint16)
-        depth[10:30, 10:30] = 1000
-        depth[60:80, 60:80] = 2000
-
-        msg_map = {id(mask_msg1): mask1, id(mask_msg2): mask2, id(depth_msg): depth}
+        gsam_response.masks = mask_msgs
+        msg_map = {id(depth_msg): depth} | {
+            id(msg): arr for msg, arr in zip(mask_msgs, mask_arrays)
+        }
 
         with (
             patch(
@@ -438,9 +410,63 @@ class TestGetGrabbingPointTool:
             result = grabbing_tool._run(
                 "camera_topic", "depth_topic", "camera_info_topic", "dinosaur"
             )
+        return result, mock_convert_b64
+
+    def test_run_empty_masks_skips_base64(self, grabbing_tool, mock_connector):
+        """Test GetGrabbingPointTool._run returns empty list with no base64 encoding."""
+        result, mock_convert_b64 = self._run_with_masks(
+            grabbing_tool, mock_connector, [], np.zeros((100, 100), dtype=np.uint16)
+        )
+
+        assert result == []
+        mock_convert_b64.assert_not_called()
+
+    def test_run_multiple_masks_preserves_order_and_skips_base64(
+        self, grabbing_tool, mock_connector
+    ):
+        """Test multiple masks preserve order and produce exact results without base64."""
+        mask1 = np.zeros((100, 100), dtype=np.uint8)
+        mask1[10:30, 10:30] = 255
+        mask2 = np.zeros((100, 100), dtype=np.uint8)
+        mask2[60:80, 60:80] = 255
+        depth = np.zeros((100, 100), dtype=np.uint16)
+        depth[10:30, 10:30] = 1000
+        depth[60:80, 60:80] = 2000
+
+        result, mock_convert_b64 = self._run_with_masks(
+            grabbing_tool, mock_connector, [mask1, mask2], depth
+        )
 
         assert len(result) == 2
         assert result[0][0][2] == pytest.approx(1.0)
         assert result[1][0][2] == pytest.approx(2.0)
         assert result[0][0][0] < 0.0 < result[1][0][0]
         mock_convert_b64.assert_not_called()
+
+    @pytest.mark.parametrize("include_valid_mask", [True, False])
+    def test_run_skips_masks_without_valid_depth(
+        self, grabbing_tool, mock_connector, include_valid_mask
+    ):
+        """Test _run skips empty-depth masks and preserves valid detections."""
+        invalid_mask = np.zeros((100, 100), dtype=np.uint8)
+        invalid_mask[10:30, 10:30] = 255
+        depth = np.zeros((100, 100), dtype=np.uint16)
+        masks = [invalid_mask]
+        if include_valid_mask:
+            valid_mask = np.zeros((100, 100), dtype=np.uint8)
+            valid_mask[60:80, 60:80] = 255
+            depth[60:80, 60:80] = 2000
+            masks.append(valid_mask)
+
+        result, _ = self._run_with_masks(grabbing_tool, mock_connector, masks, depth)
+
+        if include_valid_mask:
+            assert len(result) == 1
+            assert result[0][0][2] == pytest.approx(2.0)
+        else:
+            assert result == []
+        mock_connector.node.get_logger().warning.assert_called_once()
+        assert (
+            "Skipping mask 0"
+            in mock_connector.node.get_logger().warning.call_args[0][0]
+        )

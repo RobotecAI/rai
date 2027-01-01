@@ -280,6 +280,8 @@ class GetGrabbingPointTool(BaseTool):
 
         # TODO: Filter out outliers
         points = pcd
+        if points.size == 0:
+            return None
 
         # The grasp height and rotation below are adapted from tabletop-handybot by Yifei Cheng,
         # Apache License 2.0 (as its package.xml and setup.py declare); see the NOTICE of rai_perception.
@@ -346,14 +348,16 @@ class GetGrabbingPointTool(BaseTool):
         resolved = get_future_result(future, timeout_sec=60.0)
         assert resolved is not None
         rets = []
-        for mask_msg in resolved.masks:
-            rets.append(
-                self._process_mask(
-                    mask_msg,
-                    depth_msg,
-                    intrinsic,
-                    depth_to_meters_ratio=conversion_ratio,
-                )
+        for idx, mask_msg in enumerate(resolved.masks):
+            result = self._process_mask(
+                mask_msg,
+                depth_msg,
+                intrinsic,
+                depth_to_meters_ratio=conversion_ratio,
             )
+            if result is None:
+                logger.warning(f"Skipping mask {idx}: no valid depth points found")
+                continue
+            rets.append(result)
 
         return rets
