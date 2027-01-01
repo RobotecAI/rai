@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import math
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -320,11 +321,21 @@ class SemanticMapMemory(BaseMemory):
         object_class: Optional[str] = None,
         location_id: Optional[str] = None,
     ) -> List[SemanticAnnotation]:
-        """Query annotations within radius of center point."""
+        """Query annotations within radius of center point, closest first."""
         filters = {"location_id": location_id or self.location_id}
         if object_class:
             filters["object_class"] = object_class
-        return self.backend.spatial_query(center, radius, filters=filters)
+        annotations = self.backend.spatial_query(center, radius, filters=filters)
+
+        def distance(annotation: SemanticAnnotation) -> float:
+            position = annotation.pose.position
+            return math.dist(
+                (position.x, position.y, position.z), (center.x, center.y, center.z)
+            )
+
+        # Backends return matches in no particular order, while merging a
+        # detection takes the first one as the object it belongs to.
+        return sorted(annotations, key=distance)
 
     def query_by_region(
         self,
