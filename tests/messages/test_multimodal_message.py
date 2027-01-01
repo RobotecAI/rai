@@ -16,7 +16,12 @@
 import base64
 from pathlib import Path
 
-from rai.messages import HumanMultimodalMessage
+import pytest
+from rai.messages import (
+    HumanMultimodalMessage,
+    SystemMultimodalMessage,
+    ToolMultimodalMessage,
+)
 
 
 class TestMultimodalMessage:
@@ -50,4 +55,14 @@ class TestMultimodalMessage:
         ]
         assert msg.text == "Listen"
         assert audio not in repr(msg)
+        assert audio not in str(msg)
         assert audio not in msg.pretty_repr()
+        assert audio not in msg.pretty_repr(html=True)
+
+    @pytest.mark.parametrize(
+        "message_type, kwargs",
+        [(SystemMultimodalMessage, {}), (ToolMultimodalMessage, {"tool_call_id": "1"})],
+    )
+    def test_system_and_tool_messages_reject_audio(self, message_type, kwargs):
+        with pytest.raises(ValueError, match="Only human messages support audio input"):
+            message_type(content="Listen", audios=["audio"], **kwargs)
