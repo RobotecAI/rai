@@ -48,19 +48,51 @@ class BaseROS2Tool(BaseTool):
     name: str = ""
     description: str = ""
 
+    def _resolve_name(self, name: str) -> str:
+        """Return the fully qualified name that rclpy uses for ``name``.
+
+        ROS 2 accepts several spellings of the same name: ``cmd_vel`` and
+        ``/cmd_vel`` are the same topic for a node without a namespace, and
+        relative or ``~`` names are resolved against the node's namespace and
+        remapping rules. Permission lists are compared in this resolved form,
+        so a spelling that is not listed cannot reach a listed entity, and a
+        listed spelling cannot reach a different entity.
+        """
+        return self.connector.node.resolve_topic_name(name)
+
+    def _name_in(self, name: str, names: List[str]) -> bool:
+        if name in names:
+            return True
+        try:
+            resolved = self._resolve_name(name)
+        except RuntimeError:
+            # rclpy raises RCLError (a RuntimeError) for names it cannot resolve, and
+            # it would refuse to create an entity with such a name too.
+            return False
+        for entry in names:
+            try:
+                if self._resolve_name(entry) == resolved:
+                    return True
+            except RuntimeError:
+                continue
+        return False
+
+    def _is_forbidden(self, name: str) -> bool:
+        return self.forbidden is not None and self._name_in(name, self.forbidden)
+
     def is_readable(self, topic: str) -> bool:
-        if self.forbidden is not None and topic in self.forbidden:
+        if self._is_forbidden(topic):
             return False
         if self.readable is None:
             return True
-        return topic in self.readable
+        return self._name_in(topic, self.readable)
 
     def is_writable(self, topic: str) -> bool:
-        if self.forbidden is not None and topic in self.forbidden:
+        if self._is_forbidden(topic):
             return False
         if self.writable is None:
             return True
-        return topic in self.writable
+        return self._name_in(topic, self.writable)
 
     def _check_permission_and_include(
         self, name: str, check_readable: bool = True
@@ -77,7 +109,7 @@ class BaseROS2Tool(BaseTool):
             (should_include, is_readable, is_writable)
         """
         # Skip forbidden resources
-        if self.forbidden is not None and name in self.forbidden:
+        if self._is_forbidden(name):
             return (False, False, False)
 
         is_readable_resource = self.is_readable(name) if check_readable else False
