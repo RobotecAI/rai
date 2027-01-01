@@ -28,6 +28,10 @@ from rai.tools.ros2.generic.topics import (
     PublishROS2MessageToolInput,
     ReceiveROS2MessageToolInput,
 )
+from rai.tools.ros2.manipulation.custom import (
+    MoveObjectFromToToolInput,
+    MoveToPointToolInput,
+)
 from rai.tools.ros2.navigation.nav2 import NavigateToPoseToolInput
 
 VALID = {
@@ -48,6 +52,8 @@ VALID = {
         action_args={},
     ),
     NavigateToPoseToolInput: dict(x=1.0, y=2.0, z=0.0, yaw=0.0),
+    MoveToPointToolInput: dict(x=0.1, y=0.2, z=0.3, task="grab"),
+    MoveObjectFromToToolInput: dict(x=0.1, y=0.2, z=0.3, x1=0.4, y1=0.5, z1=0.6),
 }
 
 EMPTY_NAME_FIELDS = [
@@ -70,6 +76,22 @@ TIMEOUT_MODELS = [
     CallROS2ServiceToolInput,
 ]
 
+COORDINATE_FIELDS = [
+    (NavigateToPoseToolInput, "x"),
+    (NavigateToPoseToolInput, "y"),
+    (NavigateToPoseToolInput, "z"),
+    (NavigateToPoseToolInput, "yaw"),
+    (MoveToPointToolInput, "x"),
+    (MoveToPointToolInput, "y"),
+    (MoveToPointToolInput, "z"),
+    (MoveObjectFromToToolInput, "x"),
+    (MoveObjectFromToToolInput, "y"),
+    (MoveObjectFromToToolInput, "z"),
+    (MoveObjectFromToToolInput, "x1"),
+    (MoveObjectFromToToolInput, "y1"),
+    (MoveObjectFromToToolInput, "z1"),
+]
+
 
 @pytest.mark.parametrize("model", VALID)
 def test_valid_args_accepted(model):
@@ -89,8 +111,8 @@ def test_non_positive_timeout_rejected(model, timeout_sec):
         model(**{**VALID[model], "timeout_sec": timeout_sec})
 
 
-@pytest.mark.parametrize("field", ["x", "y", "z", "yaw"])
+@pytest.mark.parametrize("model,field", COORDINATE_FIELDS)
 @pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
-def test_non_finite_pose_rejected(field, value):
+def test_non_finite_coordinate_rejected(model, field, value):
     with pytest.raises(ValidationError):
-        NavigateToPoseToolInput(**{**VALID[NavigateToPoseToolInput], field: value})
+        model(**{**VALID[model], field: value})

@@ -12,7 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import threading
+
+import pytest
 import rclpy
+from rai.communication.ros2 import ROS2Connector
 from rai.communication.ros2.context import ROS2Context
 from rclpy.utilities import get_default_context
 
@@ -65,3 +69,19 @@ def test_ros2_context_enter_domain_id():
         assert rclpy.ok()
         assert get_default_context().get_domain_id() == 13
     assert not rclpy.ok()
+
+
+@pytest.mark.timeout(15)
+@pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning")
+def test_single_threaded_connector_survives_context_shutdown():
+    with ROS2Context():
+        connector = ROS2Connector(executor_type="single_threaded")
+        started = threading.Event()
+        connector._executor.create_task(started.set)
+        assert started.wait(5)
+
+    try:
+        connector._thread.join(timeout=5)
+        assert not connector._thread.is_alive()
+    finally:
+        connector.shutdown()

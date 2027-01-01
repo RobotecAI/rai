@@ -14,11 +14,13 @@
 
 import threading
 import time
-from multiprocessing import Pool
-from typing import Any, List
-from unittest.mock import MagicMock
+from contextlib import ExitStack
+from multiprocessing import Pool, get_context
+from typing import Any, List, Literal
+from unittest.mock import MagicMock, patch
 
 import pytest
+import rclpy.executors
 from nav2_msgs.action import NavigateToPose
 from PIL import Image
 from pydub import AudioSegment
@@ -28,6 +30,7 @@ from rai.communication.ros2 import (
     ROS2HRIMessage,
     ROS2Message,
 )
+from rai.communication.ros2.connectors import base
 from rclpy.callback_groups import (
     CallbackGroup,
     MutuallyExclusiveCallbackGroup,
@@ -50,6 +53,43 @@ from .helpers import (
 )
 
 _ = ros_setup  # Explicitly use the fixture to prevent pytest warnings
+
+
+def test_executor_warns_once_then_recovers_after_delay(ros_setup: None):
+    connector = ROS2Connector(executor_type="single_threaded")
+    try:
+        # Drive the callback ourselves without changing the clock for ROS threads.
+        connector._executor_performance_timer.cancel()
+        connector.last_executor_performance_time = 10.0
+        with (
+            patch.object(base, "time") as clock,
+            patch.object(connector, "logger") as log,
+        ):
+            clock.time.side_effect = [13.0, 14.0]
+            connector._executor_performance_callback()
+            assert connector.last_executor_performance_time == 13.0
+            connector._executor_performance_callback()
+            assert connector.last_executor_performance_time == 14.0
+
+        log.warning.assert_called_once()
+        warning = log.warning.call_args.args[0]
+        assert "SingleThreadedExecutor is 2.00 seconds behind" in warning
+        assert "MultiThreadedExecutor" in warning
+    finally:
+        connector.shutdown()
+
+
+def test_wait_for_transform_retries_until_available():
+    buffer = MagicMock(spec=base.Buffer)
+    buffer.can_transform.side_effect = [False, True]
+    with patch.object(base, "time") as clock:
+        clock.time.side_effect = [0.0, 0.0, 0.1]
+        assert ROS2Connector.wait_for_transform(buffer, "map", "base_link")
+
+    clock.sleep.assert_called_once_with(0.1)
+    assert buffer.can_transform.call_count == 2
+    for call in buffer.can_transform.call_args_list:
+        assert call.args[:2] == ("map", "base_link")
 
 
 def test_ros2_connector_send_message(ros_setup: None, request: pytest.FixtureRequest):
@@ -359,3 +399,134 @@ def test_ros2_connector_unique_names(ros_setup: None):
     finally:
         connector1.shutdown()
         connector2.shutdown()
+
+
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize("executor_type", ["single_threaded", "multi_threaded"])
+def test_ros2_connector_shutdown_does_not_hang(
+    ros_setup: None, executor_type: Literal["single_threaded", "multi_threaded"]
+):
+    for _ in range(100):
+        connector = ROS2Connector(executor_type=executor_type)
+        connector.shutdown()
+        assert not connector._thread.is_alive()
+
+
+def _shutdown_during_wait_set_construction() -> None:
+    rclpy.init()
+    connector = ROS2Connector(executor_type="multi_threaded")
+    handle = connector.node.create_subscription(
+        String, "shutdown_wait_set", lambda msg: None, 1
+    ).handle
+    spin = connector._thread
+    acquired = threading.Event()
+    resume = threading.Event()
+    errors = []
+
+    class PausedWaitSet(ExitStack):
+        def enter_context(self, cm):
+            result = super().enter_context(cm)
+            if cm is handle and threading.current_thread() is spin:
+                # Keep a silent subscription alive, but let shutdown run before
+                # the executor acquires its wake guards. Without a guard the
+                # wait set can block forever, even after node destruction.
+                acquired.set()
+                assert resume.wait(5), (
+                    "Shutdown did not reach join or guard destruction"
+                )
+            return result
+
+    # Resume at whichever happens first. The old shutdown order destroyed
+    # the guard before joining spin, leaving no way to wake the wait set.
+    join = spin.join
+    guard = connector._executor._guard
+    destroy = guard.destroy
+
+    def join_spin(*args, **kwargs):
+        resume.set()
+        return join(*args, **kwargs)
+
+    def destroy_guard():
+        destroy()
+        resume.set()
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(
+            threading, "excepthook", lambda args: errors.append(args.exc_value)
+        )
+        patch.setattr(spin, "join", join_spin)
+        patch.setattr(guard, "destroy", destroy_guard)
+        patch.setattr(rclpy.executors, "ExitStack", PausedWaitSet)
+        connector._executor.wake()
+        try:
+            assert acquired.wait(5), "Spin did not acquire the subscription"
+        finally:
+            connector.shutdown()
+    assert not spin.is_alive()
+    assert not errors, errors
+    rclpy.shutdown()
+
+
+def test_shutdown_during_wait_set_construction() -> None:
+    # A regression leaves a non-daemon thread stuck in rcl_wait. Isolate it
+    # so the rest of the test suite can still finish.
+    process = get_context("spawn").Process(
+        target=_shutdown_during_wait_set_construction
+    )
+    process.start()
+    try:
+        process.join(timeout=15)
+        assert not process.is_alive(), (
+            "Connector shutdown hung while building the wait set"
+        )
+        assert process.exitcode == 0
+    finally:
+        if process.is_alive():
+            process.kill()
+            process.join()
+        process.close()
+
+
+@pytest.mark.timeout(15)
+def test_shutdown_drains_workers_before_destroying_guard_and_publishers(
+    ros_setup: None, monkeypatch: pytest.MonkeyPatch
+):
+    connector = ROS2Connector(executor_type="multi_threaded")
+    started = threading.Event()
+    draining = threading.Event()
+    published = threading.Event()
+    pool = connector._executor._executor
+    shutdown = pool.shutdown
+
+    class PausedGroup(MutuallyExclusiveCallbackGroup):
+        def beginning_execution(self, entity):
+            # Pause a real timer handler just before it triggers the executor
+            # guard. Both the guard and the publisher must outlive the handler.
+            started.set()
+            assert draining.wait(5)
+            return super().beginning_execution(entity)
+
+    def drain_workers(*args, **kwargs):
+        draining.set()
+        return shutdown(*args, **kwargs)
+
+    def publish():
+        connector.send_message(
+            ROS2Message(payload={"data": "test"}),
+            target="/shutdown_test",
+            msg_type="std_msgs/msg/String",
+        )
+
+    def callback():
+        publish()
+        published.set()
+
+    try:
+        publish()  # Cache a publisher that the worker will reuse during shutdown.
+        monkeypatch.setattr(pool, "shutdown", drain_workers)
+        connector.node.create_timer(0.001, callback, callback_group=PausedGroup())
+        assert started.wait(5)
+    finally:
+        connector.shutdown()
+
+    assert published.is_set()

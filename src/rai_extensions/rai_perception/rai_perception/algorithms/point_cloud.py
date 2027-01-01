@@ -45,11 +45,9 @@ def depth_to_point_cloud(
     height, width = depth_image.shape
     x_coords = np.arange(width, dtype=np.float32)
     y_coords = np.arange(height, dtype=np.float32)
-    x_grid, y_grid = np.meshgrid(x_coords, y_coords)
     z = depth_image
-    x = (x_grid - float(cx)) * z / float(fx)
-    y = (y_grid - float(cy)) * z / float(fy)
-    points = np.stack((x, y, z), axis=-1).reshape(-1, 3)
-    valid = (points[:, 2] > 0) & np.isfinite(points).all(axis=1)
-    points = points[valid]
+    x = (x_coords - float(cx)) * z / float(fx)
+    y = (y_coords[:, None] - float(cy)) * z / float(fy)
+    valid = (z > 0) & np.isfinite(z) & np.isfinite(x) & np.isfinite(y)
+    points = np.stack((x[valid], y[valid], z[valid]), axis=-1)
     return points.astype(np.float32, copy=False)
