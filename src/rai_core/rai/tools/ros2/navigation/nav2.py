@@ -53,10 +53,28 @@ class Nav2Toolkit(WorkspaceBounds, BaseROS2Toolkit):
                 action_name=self.action_name,
                 workspace_bounds_min=self.workspace_bounds_min,
                 workspace_bounds_max=self.workspace_bounds_max,
+                readable=self.readable,
+                writable=self.writable,
+                forbidden=self.forbidden,
             ),
-            CancelNavigateToPoseTool(connector=self.connector),
-            GetNavigateToPoseFeedbackTool(connector=self.connector),
-            GetNavigateToPoseResultTool(connector=self.connector),
+            CancelNavigateToPoseTool(
+                connector=self.connector,
+                readable=self.readable,
+                writable=self.writable,
+                forbidden=self.forbidden,
+            ),
+            GetNavigateToPoseFeedbackTool(
+                connector=self.connector,
+                readable=self.readable,
+                writable=self.writable,
+                forbidden=self.forbidden,
+            ),
+            GetNavigateToPoseResultTool(
+                connector=self.connector,
+                readable=self.readable,
+                writable=self.writable,
+                forbidden=self.forbidden,
+            ),
         ]
 
 
@@ -97,6 +115,8 @@ class NavigateToPoseTool(WorkspaceBounds, BaseROS2Tool):
         current_result = result
 
     def _run(self, x: float, y: float, z: float, yaw: float) -> str:
+        if not self.is_writable(self.action_name):
+            raise ValueError(f"Action {self.action_name} is not writable")
         self.reject_out_of_bounds(x, y, z)
         pose = PoseStamped()
         pose.header.frame_id = self.frame_id
